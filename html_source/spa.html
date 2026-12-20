@@ -3,197 +3,187 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OpenChess Board</title>
+    <meta name="theme-color" content="#1b1d21">
+    <title>OpenChess</title>
     <link rel="stylesheet" href="/spa.css">
-    <!-- cm-chessboard CSS -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cm-chessboard@8.11.0/assets/chessboard.css">
 </head>
 <body>
-    <!-- Navigation -->
-    <nav id="nav" style="display: none;">
-        <button onclick="router.navigate('/')">Config</button>
-        <button onclick="router.navigate('/game')">Game Selection</button>
-        <button onclick="router.navigate('/board-view')">Board View</button>
-        <button onclick="router.navigate('/board-edit')">Board Edit</button>
-    </nav>
+    <header class="topbar">
+        <a class="brand" href="/" data-route="/"><span class="brand-icon">♞</span> OpenChess</a>
+        <nav class="tabs">
+            <a href="/" data-route="/">Play</a>
+            <a href="/new" data-route="/new">New game</a>
+            <a href="/edit" data-route="/edit">Edit</a>
+            <a href="/settings" data-route="/settings">Settings</a>
+        </nav>
+        <span id="link" class="link" title="Connection to the board"><span class="dot"></span><span id="link-text">Connecting…</span></span>
+    </header>
 
-    <!-- Config View -->
-    <div id="view-config" class="view" style="display: none;">
-        <div class="container">
-            <h2>OPENCHESSBOARD CONFIGURATION</h2>
-            <form id="config-form">
-                <div class="form-group">
-                    <label for="ssid">WiFi SSID:</label>
-                    <input type="text" name="ssid" id="ssid" placeholder="Enter Your WiFi SSID">
-                </div>
-                <div class="form-group">
-                    <label for="password">WiFi Password:</label>
-                    <input type="password" name="password" id="password" placeholder="Enter Your WiFi Password">
-                </div>
-                <div class="form-group">
-                    <label for="token">Lichess Token (Optional):</label>
-                    <input type="text" name="token" id="token" placeholder="Enter Your Lichess Token (Future Feature)">
-                </div>
-                <div class="form-group">
-                    <label for="gameMode">Default Game Mode:</label>
-                    <select name="gameMode" id="gameMode">
-                        <option value="None">Local Chess Only</option>
-                        <option value="5+3">5+3 (Future)</option>
-                        <option value="10+5">10+5 (Future)</option>
-                        <option value="15+10">15+10 (Future)</option>
-                        <option value="AI level 1">AI level 1 (Future)</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label for="startupType">Startup Type:</label>
-                    <select name="startupType" id="startupType">
-                        <option value="AP">Access Point Mode</option>
-                        <option value="Station">Station Mode</option>
-                    </select>
-                </div>
-                <button type="submit" class="button">Save Configuration</button>
-            </form>
-            <div id="config-status" class="status"></div>
-        </div>
+    <!-- Shown on every page while the board is in edit mode -->
+    <div id="edit-banner" class="edit-banner" hidden>
+        <span>✋ Edit mode: move detection is paused. Rearrange the pieces freely.</span>
+        <button class="btn small primary" data-action="edit-off">Resume play</button>
     </div>
 
-    <!-- Game Selection View -->
-    <div id="view-game" class="view" style="display: none;">
-        <div class="game-selection-container">
-            <div class="player-selection">
-                <h3>Select White Player</h3>
-                <div class="player-options">
-                    <div class="player-option" onclick="selectPlayer('white', 0)">
-                        <span class="player-icon">👤</span>
-                        <span class="player-label">Human</span>
-                    </div>
-                    <div class="player-option" onclick="selectPlayer('white', 1)">
-                        <span class="player-icon">🤖</span>
-                        <span class="player-label">Easy AI</span>
-                    </div>
-                    <div class="player-option" onclick="selectPlayer('white', 2)">
-                        <span class="player-icon">🤖</span>
-                        <span class="player-label">Medium AI</span>
-                    </div>
-                    <div class="player-option" onclick="selectPlayer('white', 3)">
-                        <span class="player-icon">🤖</span>
-                        <span class="player-label">Hard AI</span>
-                    </div>
+    <main>
+        <!-- Play -->
+        <section id="view-play" class="view">
+            <div id="no-game" class="card empty" hidden>
+                <h2 id="no-game-title">No game running</h2>
+                <p id="no-game-text">Start a game here, or choose players on the board itself.</p>
+                <div id="sensor-board" class="board-wrap small" hidden></div>
+                <div class="row center">
+                    <a class="btn primary" href="/new" data-route="/new">New game</a>
+                    <button id="exit-sensor-test" class="btn" data-action="menu" hidden>Exit sensor test</button>
                 </div>
             </div>
-            <div class="player-selection">
-                <h3>Select Black Player</h3>
-                <div class="player-options">
-                    <div class="player-option" onclick="selectPlayer('black', 0)">
-                        <span class="player-icon">👤</span>
-                        <span class="player-label">Human</span>
-                    </div>
-                    <div class="player-option" onclick="selectPlayer('black', 1)">
-                        <span class="player-icon">🤖</span>
-                        <span class="player-label">Easy AI</span>
-                    </div>
-                    <div class="player-option" onclick="selectPlayer('black', 2)">
-                        <span class="player-icon">🤖</span>
-                        <span class="player-label">Medium AI</span>
-                    </div>
-                    <div class="player-option" onclick="selectPlayer('black', 3)">
-                        <span class="player-icon">🤖</span>
-                        <span class="player-label">Hard AI</span>
-                    </div>
-                </div>
-            </div>
-            <div class="start-game-container">
-                <button id="start-game-btn" class="start-game-button" onclick="startGame()" disabled>Start Game</button>
-            </div>
-            <div class="sensor-test-container">
-                <button class="sensor-test-button" onclick="selectSensorTest()">Sensor Test</button>
-            </div>
-        </div>
-    </div>
 
-    <!-- Board View -->
-    <div id="view-board-view" class="view" style="display: none;">
-        <div class="container">
-            <h2>CHESS BOARD</h2>
-            <div id="board-status" class="status">Loading board state...</div>
-            <div id="board-container" class="board-container" style="display: none;">
-                <div class="board" id="chess-board">
-                    <!-- Board squares will be generated by JavaScript -->
-                </div>
-            </div>
-            <div id="no-board-message" style="display: none; text-align: center; color: #ec8703;">
-                <p>No active game detected. Start a game to view the board.</p>
-            </div>
-            <div class="info">
-                <p>Auto-refreshing every 2 seconds</p>
-                <div id="evaluation" style="margin-top: 15px; padding: 15px; background-color: #444; border-radius: 5px;">
-                    <div style="text-align: center; margin-bottom: 10px; color: #ec8703; font-weight: bold;">Stockfish Evaluation</div>
-                    <div style="position: relative; width: 100%; height: 40px; background-color: #333; border: 2px solid #555; border-radius: 5px; overflow: hidden;">
-                        <div id="eval-bar" style="position: absolute; top: 0; left: 50%; width: 0%; height: 100%; background: linear-gradient(to right, #F44336 0%, #F44336 50%, #4CAF50 50%, #4CAF50 100%); transition: width 0.3s ease, left 0.3s ease;"></div>
-                        <div style="position: absolute; top: 0; left: 50%; width: 2px; height: 100%; background-color: #ec8703; z-index: 2;"></div>
-                        <div id="eval-arrow" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 24px; z-index: 3; color: #ec8703; transition: left 0.3s ease;">⬌</div>
+            <div id="game" class="game" hidden>
+                <div id="banner" class="banner"><strong id="banner-title"></strong><span id="banner-text"></span></div>
+                <div class="game-grid">
+                    <div class="board-col">
+                        <div id="eval" class="eval" title="Stockfish evaluation">
+                            <div id="eval-fill" class="eval-fill"></div>
+                            <span id="eval-text" class="eval-text">0.0</span>
+                        </div>
+                        <div id="play-board" class="board-wrap"></div>
                     </div>
-                    <div id="eval-text" style="text-align: center; margin-top: 10px; font-size: 14px; color: #ec8703;">--</div>
-                </div>
-                <div id="pgn-section" style="margin-top: 20px; padding: 15px; background-color: #444; border-radius: 5px; display: none;">
-                    <div style="text-align: center; margin-bottom: 10px; color: #ec8703; font-weight: bold;">Game Notation (PGN)</div>
-                    <div id="pgn-display" style="color: #fff; font-family: monospace; font-size: 14px; line-height: 1.6; word-wrap: break-word; max-height: 200px; overflow-y: auto; padding: 10px; background-color: #333; border-radius: 3px;"></div>
-                </div>
-                <div id="fen-section" style="margin-top: 20px; padding: 15px; background-color: #444; border-radius: 5px; display: none;">
-                    <div style="text-align: center; margin-bottom: 10px; color: #ec8703; font-weight: bold;">FEN (Forsyth-Edwards Notation)</div>
-                    <div id="fen-display" style="color: #fff; font-family: monospace; font-size: 12px; line-height: 1.6; word-wrap: break-word; padding: 10px; background-color: #333; border-radius: 3px;"></div>
+                    <aside class="side">
+                        <div class="card players">
+                            <div class="player" id="player-black"><span class="piece-icon b">♚&#xFE0E;</span><span class="name"></span><span class="turn-dot"></span></div>
+                            <div class="player" id="player-white"><span class="piece-icon w">♚&#xFE0E;</span><span class="name"></span><span class="turn-dot"></span></div>
+                        </div>
+                        <div class="card moves-card">
+                            <div class="card-head">Moves <span id="result" class="result"></span></div>
+                            <ol id="moves" class="moves"></ol>
+                        </div>
+                        <div class="card actions">
+                            <button class="btn" data-action="undo">↶ Undo</button>
+                            <button class="btn" id="edit-toggle" data-action="edit-on">✋ Edit pieces</button>
+                            <button class="btn" data-action="flip">⇅ Flip</button>
+                            <button class="btn" data-action="copy-pgn">Copy PGN</button>
+                            <button class="btn" data-action="download-pgn">Download PGN</button>
+                            <button class="btn" data-action="copy-fen">Copy FEN</button>
+                            <a class="btn" id="analyse" target="_blank" rel="noopener">Analyse ↗</a>
+                        </div>
+                    </aside>
                 </div>
             </div>
-        </div>
-    </div>
+        </section>
 
-    <!-- Board Edit View -->
-    <div id="view-board-edit" class="view" style="display: none;">
-        <div class="container">
-            <h2>EDIT CHESS BOARD</h2>
-            <div class="status" id="edit-status">Click on any square to change the piece. Empty = no piece.</div>
-            <div id="edit-board-container" class="board-container">
-                <form id="boardForm">
-                    <div class="board" id="edit-chess-board">
-                        <!-- Board squares will be generated by JavaScript -->
+        <!-- New game -->
+        <section id="view-new" class="view" hidden>
+            <div class="card">
+                <h2>New game</h2>
+                <div class="presets">
+                    <button class="preset" data-white="0" data-black="0"><b>Two players</b><span>Human vs human</span></button>
+                    <button class="preset" data-white="0" data-black="2"><b>Play white</b><span>vs Stockfish (medium)</span></button>
+                    <button class="preset" data-white="2" data-black="0"><b>Play black</b><span>vs Stockfish (medium)</span></button>
+                </div>
+                <div class="pickers">
+                    <div class="picker">
+                        <h3><span class="piece-icon w">♚&#xFE0E;</span> White</h3>
+                        <div class="segmented" data-side="white"></div>
                     </div>
-                    <div class="controls">
-                        <button type="button" class="button" onclick="saveBoard()">Save Board State</button>
-                        <button type="button" class="button secondary" onclick="resetBoard()">Reset</button>
-                        <button type="button" id="pause-toggle" class="button secondary">Pause Move Detection</button>
-                        <button type="button" id="undo-button" class="button secondary" style="display: none;">Undo Last Move</button>
+                    <div class="picker">
+                        <h3><span class="piece-icon b">♚&#xFE0E;</span> Black</h3>
+                        <div class="segmented" data-side="black"></div>
                     </div>
+                </div>
+                <p id="bot-warning" class="note warn" hidden>The board is not connected to the internet. Stockfish needs WiFi: connect it under Settings.</p>
+                <div class="row">
+                    <button id="start-game" class="btn primary big">Start game</button>
+                </div>
+            </div>
+            <div class="card">
+                <h3>Other</h3>
+                <div class="row">
+                    <button class="btn" data-action="sensor-test">Sensor test</button>
+                    <button class="btn" data-action="menu">Show player selection on the board</button>
+                </div>
+                <p class="note">On the board: lift both kings for a moment to end a game. In the sensor test, cover d4, e4, d5 and e5 for two seconds to leave it.</p>
+            </div>
+        </section>
+
+        <!-- Edit -->
+        <section id="view-edit" class="view" hidden>
+            <div id="edit-no-game" class="card empty" hidden>
+                <h2>No game running</h2>
+                <p>Start a game first, then set up any position here.</p>
+                <a class="btn primary" href="/new" data-route="/new">New game</a>
+            </div>
+            <div id="edit" class="game-grid" hidden>
+                <div class="board-col">
+                    <div id="edit-board" class="board-wrap"></div>
+                </div>
+                <aside class="side">
+                    <div class="card">
+                        <div class="card-head">Pieces</div>
+                        <div id="palette" class="palette"></div>
+                        <p class="note">Pick a piece, then tap squares. Tap again to remove.</p>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">Position</div>
+                        <div class="row">
+                            <div class="segmented" id="edit-side">
+                                <button data-side="w">White to move</button>
+                                <button data-side="b">Black to move</button>
+                            </div>
+                        </div>
+                        <div class="row castling" id="edit-castling">
+                            <label><input type="checkbox" value="K"> O-O ♔</label>
+                            <label><input type="checkbox" value="Q"> O-O-O ♔</label>
+                            <label><input type="checkbox" value="k"> O-O ♚</label>
+                            <label><input type="checkbox" value="q"> O-O-O ♚</label>
+                        </div>
+                        <label class="field">FEN
+                            <input id="edit-fen" type="text" spellcheck="false" autocomplete="off">
+                        </label>
+                        <div class="row">
+                            <button class="btn small" data-action="edit-start">Start position</button>
+                            <button class="btn small" data-action="edit-clear">Clear</button>
+                            <button class="btn small" data-action="edit-current">From game</button>
+                        </div>
+                        <div class="row">
+                            <button class="btn primary" data-action="edit-apply">Use this position</button>
+                        </div>
+                        <p class="note">The board then lights up where pieces must go. Play continues once the pieces match.</p>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">Move detection</div>
+                        <p class="note">Pause it to move pieces around on the board without them counting as moves.</p>
+                        <button class="btn" id="edit-mode-btn" data-action="edit-on">✋ Pause (edit mode)</button>
+                    </div>
+                </aside>
+            </div>
+        </section>
+
+        <!-- Settings -->
+        <section id="view-settings" class="view" hidden>
+            <div class="card">
+                <h2>WiFi</h2>
+                <div id="wifi-status" class="status-list">Loading…</div>
+                <form id="wifi-form" class="form">
+                    <label class="field">Network name
+                        <input id="wifi-ssid" type="text" autocomplete="off" required maxlength="32">
+                    </label>
+                    <label class="field">Password
+                        <input id="wifi-pass" type="password" autocomplete="off" maxlength="64">
+                    </label>
+                    <button class="btn primary" type="submit">Connect and save</button>
                 </form>
+                <p class="note">The board always keeps its own network <b>OpenChessBoard</b> (password chess123), with this page at <b>192.168.4.1</b>. Stockfish needs the board to be connected to the internet.</p>
             </div>
-            <div class="info">
-                <p>Changes will be applied to the current game state.</p>
+            <div class="card">
+                <h2>Diagnostics</h2>
+                <div class="row">
+                    <a class="btn" href="/crash-logs" target="_blank">Crash logs ↗</a>
+                </div>
             </div>
-        </div>
-    </div>
+        </section>
+    </main>
 
+    <div id="toast" class="toast" role="status" hidden></div>
     <script src="/spa.js"></script>
-    <!-- cm-chessboard - load as module after main script -->
-    <script type="module">
-        // Load cm-chessboard dynamically
-        import('https://cdn.jsdelivr.net/npm/cm-chessboard@8.11.0/src/Chessboard.js').then(module => {
-            window.Chessboard = module.Chessboard;
-            window.COLOR = module.COLOR;
-            window.BORDER_TYPE = module.BORDER_TYPE;
-            return import('https://cdn.jsdelivr.net/npm/cm-chessboard@8.11.0/src/model/Position.js');
-        }).then(module => {
-            window.FEN = module.FEN;
-            console.log('cm-chessboard modules loaded');
-            // Reinitialize board view if it was already initialized
-            if (typeof initBoardView === 'function') {
-                const boardEl = document.getElementById('chess-board');
-                if (boardEl && boardEl.parentElement) {
-                    // Board view might need reinitialization
-                }
-            }
-        }).catch(error => {
-            console.warn('Failed to load cm-chessboard:', error);
-        });
-    </script>
 </body>
 </html>
-

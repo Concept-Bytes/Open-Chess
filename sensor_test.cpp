@@ -1,13 +1,20 @@
 #include "sensor_test.h"
 #include <Arduino.h>
 
-SensorTest::SensorTest(BoardDriver* bd) : boardDriver(bd) {
+namespace {
+const unsigned long EXIT_HOLD_MS = 2000;
+}
+
+SensorTest::SensorTest(BoardDriver* bd) : boardDriver(bd), centreHeldSince(0), exitRequested(false) {
 }
 
 void SensorTest::begin() {
     Serial.println("Starting Sensor Test Mode...");
     Serial.println("Place pieces on the board to see them light up!");
     Serial.println("This mode continuously displays detected pieces.");
+    Serial.println("To leave: put pieces on d4, e4, d5 and e5 for two seconds.");
+    centreHeldSince = 0;
+    exitRequested = false;
     
     boardDriver->clearAllLEDs();
 }
@@ -60,6 +67,23 @@ void SensorTest::update() {
         }
     }
     
+    // Exit gesture: all four centre squares occupied for a while.
+    bool centreFull = boardDriver->getSensorState(3, 3) && boardDriver->getSensorState(3, 4) &&
+                      boardDriver->getSensorState(4, 3) && boardDriver->getSensorState(4, 4);
+    if (!centreFull) {
+        centreHeldSince = 0;
+    } else if (centreHeldSince == 0) {
+        centreHeldSince = millis();
+    } else if (millis() - centreHeldSince > EXIT_HOLD_MS && !exitRequested) {
+        Serial.println("Leaving sensor test.");
+        exitRequested = true;
+    }
+    if (centreFull) {
+        // Show progress: centre squares turn green while held.
+        for (int row = 3; row <= 4; row++)
+            for (int col = 3; col <= 4; col++) boardDriver->setSquareLED(row, col, 0, 255, 0);
+    }
+
     // Show the updated LED state
     boardDriver->showLEDs();
     

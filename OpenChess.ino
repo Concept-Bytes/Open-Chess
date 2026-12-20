@@ -3,19 +3,12 @@
 #include "crash_logger.h"
 #include "unified_chess_game.h"
 
-// Uncomment the next line to enable WiFi features (requires compatible board)
-#define ENABLE_WIFI  // Currently disabled - RP2040 boards use local mode only
-#ifdef ENABLE_WIFI
-  // Use different WiFi manager based on board type
-  #if defined(ESP32) || defined(ESP8266)
-    #include "wifi_manager_esp32.h"  // Full WiFi implementation for ESP32/ESP8266
-    #define WiFiManager WiFiManagerESP32
-  #elif defined(ARDUINO_SAMD_MKRWIFI1010) || defined(ARDUINO_SAMD_NANO_33_IOT) || defined(ARDUINO_NANO_RP2040_CONNECT)
-    #include "wifi_manager.h"  // Full WiFi implementation for boards with WiFiNINA
-  #else
-    #include "wifi_manager_rp2040.h"  // Placeholder for RP2040 and other boards
-    #define WiFiManager WiFiManagerRP2040
-  #endif
+// The web interface needs an ESP32 (e.g. Arduino Nano ESP32). Other boards
+// run in local mode: game selection on the board, no bot.
+#if defined(ESP32)
+  #define ENABLE_WIFI
+  #include "wifi_manager_esp32.h"
+  #define WiFiManager WiFiManagerESP32
 #endif
 
 // ---------------------------
@@ -59,7 +52,7 @@ bool blackSelected = false;
 void showGameSelection();
 void handleGameSelection();
 void initializeSelectedMode(GameMode mode);
-void displayPauseModeComparison();
+void returnToGameSelection();
 
 // ---------------------------
 // SETUP
@@ -131,6 +124,7 @@ void setup() {
   Serial.println("DEBUG: This will attempt to create Access Point");
   
   // Initialize WiFi Manager
+  wifiManager.attach(&unifiedGame, &boardDriver);
   wifiManager.begin();
   
   Serial.println("DEBUG: WiFi Manager initialization completed");
@@ -190,151 +184,77 @@ void loop() {
   }
 
 #ifdef ENABLE_WIFI
-  // Handle WiFi clients
+  // Web requests are handled here, between game updates, so the game state
+  // never changes in the middle of an update.
+  wifiManager.setMode(currentMode == MODE_SENSOR_TEST ? "sensor-test"
+                      : currentMode == MODE_UNIFIED_GAME ? "game" : "selection",
+                      currentMode == MODE_UNIFIED_GAME && modeInitialized);
   wifiManager.handleClient();
-  
-  // Check for pending undo request from WiFi
-  if (wifiManager.hasPendingUndoRequest()) {
-    Serial.println("Processing undo request from WiFi interface...");
-    
-    bool undoSuccess = false;
-    if (currentMode == MODE_UNIFIED_GAME && modeInitialized) {
-      undoSuccess = unifiedGame.undoLastMove();
-      Serial.println(undoSuccess ? "Move undone" : "No moves to undo");
-    } else {
-      Serial.println("Warning: Undo requested but not in a supported mode");
-    }
 
-    wifiManager.setUndoResult(undoSuccess);
-    wifiManager.clearUndoRequest();
-  }
-  
-  // Check for pending board edits from WiFi
-  char editBoard[8][8];
-  if (wifiManager.getPendingBoardEdit(editBoard)) {
-    Serial.println("Applying board edit from WiFi interface...");
-    
-    if (currentMode == MODE_UNIFIED_GAME && modeInitialized) {
-      unifiedGame.setBoardFromEditor(editBoard);
-    } else {
-      Serial.println("Warning: Board edit received but no active game mode");
-    }
-
-    wifiManager.clearPendingEdit();
-  }
-  
-  // Update board state for WiFi display
-  static unsigned long lastBoardUpdate = 0;
-  if (millis() - lastBoardUpdate > 500) { // Update every 500ms
-    char currentBoard[8][8];
-    bool boardUpdated = false;
-    
-    float evaluation = 0.0;
-    String pgn = "";
-    String fen = "";
-    if (currentMode == MODE_UNIFIED_GAME && modeInitialized) {
-      unifiedGame.getBoardState(currentBoard);
-      evaluation = unifiedGame.getEvaluation();
-      pgn = unifiedGame.getPGN();
-      fen = unifiedGame.getFEN();
-      boardUpdated = true;
-    }
-    
-    if (boardUpdated) {
-      wifiManager.updateBoardState(currentBoard, evaluation, pgn, fen);
-    }
-    
-    lastBoardUpdate = millis();
-  }
-  
-  // Check for WiFi game selection (unified game mode)
-  if (wifiManager.hasPlayerSelection()) {
-    PlayerType wifiWhitePlayer = wifiManager.getSelectedWhitePlayer();
-    PlayerType wifiBlackPlayer = wifiManager.getSelectedBlackPlayer();
-    Serial.print("DEBUG: WiFi game selection detected - White: ");
-    Serial.print(wifiWhitePlayer);
-    Serial.print(", Black: ");
-    Serial.println(wifiBlackPlayer);
-    
-    selectedWhitePlayer = wifiWhitePlayer;
-    selectedBlackPlayer = wifiBlackPlayer;
-    currentMode = MODE_UNIFIED_GAME;
-    modeInitialized = false;
-    boardDriver.clearAllLEDs();
-    wifiManager.resetGameSelection();
-    
-    // Brief confirmation animation
-    for (int i = 0; i < 3; i++) {
-      boardDriver.setSquareLED(3, 3, 0, 255, 0, 0); // Green flash
-      boardDriver.setSquareLED(3, 4, 0, 255, 0, 0);
-      boardDriver.setSquareLED(4, 3, 0, 255, 0, 0);
-      boardDriver.setSquareLED(4, 4, 0, 255, 0, 0);
-      boardDriver.showLEDs();
-      delay(200);
+  PlayerType webWhite, webBlack;
+  switch (wifiManager.takeRequest(webWhite, webBlack)) {
+    case WiFiManager::Request::NewGame:
+      Serial.println("New game requested from the web interface");
+      unifiedGame.reset();
+      selectedWhitePlayer = webWhite;
+      selectedBlackPlayer = webBlack;
+      whiteSelected = blackSelected = false;
+      currentMode = MODE_UNIFIED_GAME;
+      modeInitialized = false;
       boardDriver.clearAllLEDs();
-      delay(200);
-    }
+      break;
+    case WiFiManager::Request::SensorTest:
+      Serial.println("Sensor test requested from the web interface");
+      unifiedGame.reset();
+      currentMode = MODE_SENSOR_TEST;
+      modeInitialized = false;
+      boardDriver.clearAllLEDs();
+      break;
+    case WiFiManager::Request::Menu:
+      returnToGameSelection();
+      break;
+    case WiFiManager::Request::None:
+      break;
   }
 #endif
 
   if (currentMode == MODE_SELECTION) {
     handleGameSelection();
   } else {
-    static bool modeChangeLogged = false;
-    if (!modeChangeLogged) {
-      Serial.print("DEBUG: Mode changed to: ");
-      Serial.println(currentMode);
-      modeChangeLogged = true;
-    }
     // Initialize the selected mode if not already done
     if (!modeInitialized) {
       initializeSelectedMode(currentMode);
       modeInitialized = true;
     }
-    
-    // Run the current game mode (only if move detection is not paused)
-    bool isPaused = false;
-#ifdef ENABLE_WIFI
-    isPaused = wifiManager.isMoveDetectionPaused();
-#endif
-    static bool wasPaused = false;
-    if (wasPaused && !isPaused && currentMode == MODE_UNIFIED_GAME && modeInitialized) {
-      // Pieces may have been moved while paused: wait for the board to match.
-      unifiedGame.resyncBoard();
-    }
-    wasPaused = isPaused;
-    if (!isPaused) {
-      switch (currentMode) {
-        case MODE_SENSOR_TEST:
-          sensorTest.update();
-          break;
-        case MODE_UNIFIED_GAME:
-          unifiedGame.update();
-          // Check if we should return to game selection (e.g., both kings missing)
-          if (unifiedGame.shouldReturnToGameSelection()) {
-            Serial.println("Returning to game selection mode...");
-            unifiedGame.clearReturnToSelectionFlag();
-            unifiedGame.reset();
-            currentMode = MODE_SELECTION;
-            modeInitialized = false;
-            showGameSelection();
-          }
-          break;
-        default:
-          currentMode = MODE_SELECTION;
-          modeInitialized = false;
-          showGameSelection();
-          break;
-      }
-    } else {
-      // When paused, display comparison between physical board and internal state
-      if (modeInitialized) {
-        displayPauseModeComparison();
-      }
+
+    switch (currentMode) {
+      case MODE_SENSOR_TEST:
+        sensorTest.update();
+        if (sensorTest.wantsExit()) returnToGameSelection();
+        break;
+      case MODE_UNIFIED_GAME:
+        unifiedGame.update();
+        // Both kings lifted: back to game selection
+        if (unifiedGame.shouldReturnToGameSelection()) returnToGameSelection();
+        break;
+      default:
+        returnToGameSelection();
+        break;
     }
   }
-  
-  delay(50); // Small delay to prevent overwhelming the system
+
+  delay(20); // Small delay to prevent overwhelming the system
+}
+
+void returnToGameSelection() {
+  Serial.println("Returning to game selection mode...");
+  unifiedGame.clearReturnToSelectionFlag();
+  unifiedGame.reset();
+  currentMode = MODE_SELECTION;
+  modeInitialized = false;
+  whiteSelected = blackSelected = false;
+  selectedWhiteCol = selectedBlackCol = -1;
+  showGameSelection();
 }
 
 // ---------------------------
@@ -454,54 +374,4 @@ void initializeSelectedMode(GameMode mode) {
       showGameSelection();
       break;
   }
-}
-
-// Display comparison between physical board sensors and internal board state when paused
-void displayPauseModeComparison() {
-  // Read current sensor state
-  boardDriver.readSensors();
-  
-  // Get current board state from active game mode
-  char boardState[8][8];
-  bool hasBoardState = false;
-  
-  switch (currentMode) {
-    case MODE_UNIFIED_GAME:
-      unifiedGame.getBoardState(boardState);
-      hasBoardState = true;
-      break;
-    default:
-      // No board state available for this mode
-      break;
-  }
-  
-  if (!hasBoardState) {
-    // If no board state, just clear LEDs
-    boardDriver.clearAllLEDs();
-    return;
-  }
-  
-  // Compare sensors with board state and set LEDs
-  for (int row = 0; row < 8; row++) {
-    for (int col = 0; col < 8; col++) {
-      bool sensorHasPiece = boardDriver.getSensorState(row, col);
-      bool boardHasPiece = (boardState[row][col] != ' ');
-      
-      if (sensorHasPiece && boardHasPiece) {
-        // White light: piece present AND board state has piece (match)
-        boardDriver.setSquareLED(row, col, 0, 0, 0, 255); // White using W channel
-      } else if (sensorHasPiece && !boardHasPiece) {
-        // Red light: piece present BUT board state is empty (extra piece)
-        boardDriver.setSquareLED(row, col, 255, 0, 0); // Red
-      } else if (!sensorHasPiece && boardHasPiece) {
-        // Blue light: board state has piece BUT no piece present (missing piece)
-        boardDriver.setSquareLED(row, col, 0, 0, 255); // Blue
-      } else {
-        // Both empty: turn off LED
-        boardDriver.setSquareLED(row, col, 0, 0, 0, 0);
-      }
-    }
-  }
-  
-  boardDriver.showLEDs();
 }

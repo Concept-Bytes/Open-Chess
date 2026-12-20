@@ -17,6 +17,8 @@ FIRMWARE_SRCS = \
 	../move_input.cpp \
 	../stockfish_api.cpp \
 	../stockfish_client.cpp \
+	../json_util.cpp \
+	../sensor_test.cpp \
 	../board_driver.cpp \
 	../unified_chess_game.cpp
 
