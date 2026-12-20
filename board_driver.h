@@ -20,9 +20,9 @@
 #define LED_COUNT   (NUM_ROWS * NUM_COLS)
 // LED drive per square (0-255). Dark squares need more light to look as
 // bright as light ones, and blue shows through them the least.
-#define LIGHT_SQUARE_GAIN      125
-#define DARK_SQUARE_GAIN       210
-#define DARK_SQUARE_BLUE_GAIN  255
+#define LIGHT_SQUARE_GAIN      100
+#define DARK_SQUARE_GAIN       170
+#define DARK_SQUARE_BLUE_GAIN  205
 
 // Sensor scanning: wait after selecting a row, then take a majority vote of
 // several samples per square.
