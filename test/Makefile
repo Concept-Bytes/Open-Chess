@@ -14,7 +14,8 @@ CPPFLAGS += -I. -Istubs -I..
 FIRMWARE_SRCS = \
 	../chess_engine.cpp \
 	../chess_position.cpp \
-	../chess_game_record.cpp
+	../chess_game_record.cpp \
+	../move_input.cpp
 
 TEST_SRCS = $(wildcard test_*.cpp) stubs/arduino_stub.cpp
 
