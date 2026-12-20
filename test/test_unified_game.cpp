@@ -80,7 +80,7 @@ TEST_CASE("game: setup LEDs show where the pieces belong") {
     f.lift("e4");
 
     f.place("e1");  // Placed piece: full brightness
-    CHECK_EQ(hw::white(f.led("e1")), 255);
+    CHECK_EQ(hw::white(f.led("e1")), DARK_SQUARE_GAIN);  // e1 is a dark square
 
     f.setUpInitialPosition();
     CHECK(f.logged("Board setup complete"));
@@ -319,7 +319,7 @@ TEST_CASE("bot: guides the player through the engine's reply") {
     CHECK_STR(f.engine.requests[0], AFTER_E4);
     f.engine.answers.push_back("e7e5");
     f.run(100);
-    CHECK_EQ(hw::white(f.led("e5")), 255);  // Destination lit
+    CHECK_EQ(hw::white(f.led("e5")), DARK_SQUARE_GAIN);  // e5 is a dark square  // Destination lit
     CHECK(f.logged("Bot plays e5"));
     CHECK(f.game.getEvaluation() < 0);
     f.move("e7", "e5");
@@ -455,7 +455,7 @@ TEST_CASE("edit mode: pieces can be moved freely, nothing is recorded") {
     f.run(200);
     CHECK(hw::red(f.led("e4")) > 0);
     CHECK(hw::white(f.led("e2")) > 0 && hw::white(f.led("e2")) < 255);
-    CHECK_EQ(hw::white(f.led("e1")), 255);
+    CHECK_EQ(hw::white(f.led("e1")), DARK_SQUARE_GAIN);  // e1 is a dark square
 }
 
 TEST_CASE("edit mode: leaving it waits for the board to match") {
@@ -573,4 +573,19 @@ TEST_CASE("status json: includes the sensor occupancy") {
     CHECK_EQ(occ[sq("a1")], '1');
     CHECK_EQ(occ[sq("h8")], '1');
     CHECK_EQ(occ[sq("e4")], '0');
+}
+
+TEST_CASE("leds: dark squares get more drive, blue the most") {
+    BoardDriver driver;
+    driver.begin();
+    driver.setSquareLED(0, 0, 0, 0, 255, 255);  // a1: dark
+    driver.setSquareLED(0, 1, 0, 0, 255, 255);  // b1: light
+    driver.showLEDs();
+    uint32_t dark = hw::ledAt(chess::parseSquare("a1"));
+    uint32_t light = hw::ledAt(chess::parseSquare("b1"));
+    CHECK_EQ(hw::white(light), LIGHT_SQUARE_GAIN);
+    CHECK_EQ(hw::blue(light), LIGHT_SQUARE_GAIN);
+    CHECK_EQ(hw::white(dark), DARK_SQUARE_GAIN);
+    CHECK_EQ(hw::blue(dark), DARK_SQUARE_BLUE_GAIN);
+    CHECK(hw::white(dark) > hw::white(light));
 }

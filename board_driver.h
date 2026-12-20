@@ -18,7 +18,11 @@
 #define NUM_ROWS    8
 #define NUM_COLS    8
 #define LED_COUNT   (NUM_ROWS * NUM_COLS)
-#define BRIGHTNESS  125  // LED brightness: 0-255 (0=off, 255=max). Current: 255 (100% max brightness)
+// LED drive per square (0-255). Dark squares need more light to look as
+// bright as light ones, and blue shows through them the least.
+#define LIGHT_SQUARE_GAIN      125
+#define DARK_SQUARE_GAIN       210
+#define DARK_SQUARE_BLUE_GAIN  255
 
 // Sensor scanning: wait after selecting a row, then take a majority vote of
 // several samples per square.
@@ -59,6 +63,8 @@ private:
 
     void loadShiftRegister(byte data);
     int getPixelIndex(int row, int col);
+    static bool isDarkSquare(int row, int col) { return (row + col) % 2 == 0; }  // a1 is dark
+    static uint8_t applyGain(uint8_t value, uint8_t gain);
     // The sensor columns and LED strip run from the h-file to the a-file.
     static int physicalColumn(int file) { return 7 - file; }
 
