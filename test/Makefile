@@ -12,10 +12,11 @@ CXXFLAGS ?= -std=c++17 -O1 -g -Wall -Wextra -Wno-unused-parameter
 CPPFLAGS += -I. -Istubs -I..
 
 FIRMWARE_SRCS = \
-	../chess_engine.cpp \
 	../chess_position.cpp \
 	../chess_game_record.cpp \
-	../move_input.cpp
+	../move_input.cpp \
+	../board_driver.cpp \
+	../unified_chess_game.cpp
 
 TEST_SRCS = $(wildcard test_*.cpp) stubs/arduino_stub.cpp
 
@@ -26,7 +27,7 @@ BIN = $(BUILD)/run_tests
 
 all: run
 
-$(BIN): $(FIRMWARE_SRCS) $(TEST_SRCS) $(wildcard *.h) $(wildcard ../*.h)
+$(BIN): $(FIRMWARE_SRCS) $(TEST_SRCS) $(wildcard *.h) $(wildcard stubs/*.h) $(wildcard ../*.h)
 	@mkdir -p $(BUILD)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ $(FIRMWARE_SRCS) $(TEST_SRCS)
 

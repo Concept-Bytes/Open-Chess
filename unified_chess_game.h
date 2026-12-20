@@ -2,8 +2,8 @@
 #define UNIFIED_CHESS_GAME_H
 
 #include "board_driver.h"
-#include "chess_engine.h"
-#include "chess_pgn.h"
+#include "chess_game_record.h"
+#include "move_input.h"
 #include "stockfish_settings.h"
 
 // Player type for each side
@@ -14,104 +14,114 @@ enum PlayerType {
     PLAYER_BOT_HARD = 3
 };
 
+// One game between any combination of humans and Stockfish bots.
+//
+// update() never blocks for a move: it reads the sensors, feeds them to the
+// MoveInput, and redraws the LEDs from its hints. The game history lives in a
+// chess::GameRecord, which is the single source of truth for the position.
 class UnifiedChessGame {
 private:
     BoardDriver* _boardDriver;
-    ChessEngine* _chessEngine;
-    ChessPGN* _pgnTracker;
-    
-    char board[8][8];
-    static const char INITIAL_BOARD[8][8];
-    GameState gameState;  // Track castling rights, en passant, etc.
-    
+    chess::GameRecord record;
+    chess::MoveInput input;
+
     PlayerType whitePlayer;
     PlayerType blackPlayer;
-    bool isWhiteTurn;
-    bool gameStarted;
+    bool gameStarted;        // begin() was called
+    bool setupComplete;      // Board matched the start position once
     bool shouldReturnToSelection;
-    
+    unsigned long kingsLiftedSince;
+    uint32_t drawnHintsVersion;
+    bool ledsNeedRedraw;
+    bool gameOverShown;
+    chess::GameStatus status;  // Status of the current position (cached)
+
+    // PGN is rebuilt only when the move list changes
+    String cachedPgn;
+    int cachedPgnPlies;
+    bool cachedPgnValid;
+
     // Bot-related
-    bool botThinking;
     bool wifiConnected;
     float currentEvaluation;
-    StockfishSettings whiteSettings;
-    StockfishSettings blackSettings;
-    
-    // Move tracking for bot moves - non-blocking state machine
+
     enum BotState {
         BOT_IDLE = 0,
         BOT_THINKING = 1,
-        BOT_WAITING_FOR_PICKUP = 2,
-        BOT_WAITING_FOR_PLACEMENT = 3
+        BOT_WAITING_FOR_PLAYER = 2  // Player is carrying out the bot's move on the board
     };
     BotState botState;
-    int botMoveFromRow, botMoveFromCol, botMoveToRow, botMoveToCol;
-    unsigned long lastBlinkTime;
-    bool blinkState;
+    chess::Move botMove;          // Move the player is carrying out for the bot
+    unsigned long botRetryAt;     // Don't start a new request before this time
     String pendingStockfishResponse;
     BotDifficulty pendingDifficulty;
     unsigned long stockfishRequestStartTime;
     void* stockfishClient;  // WiFiClientSecure* or WiFiSSLClient* depending on platform
     bool stockfishRequestInProgress;
-    
-    // FEN and Stockfish
-    String boardToFEN();
-    void fenToBoard(String fen);
+
     bool connectToWiFi();
-    String makeStockfishRequest(String fen, BotDifficulty difficulty);
     bool parseStockfishResponse(String response, String &bestMove, float &evaluation);
-    bool parseMove(String move, int &fromRow, int &fromCol, int &toRow, int &toCol);
-    void executeBotMove(int fromRow, int fromCol, int toRow, int toCol);
     String urlEncode(String str);
-    
-    // Game flow
-    void initializeBoard();
-    void waitForBoardSetup();
-    void processMove(int fromRow, int fromCol, int toRow, int toCol, char piece);
-    void checkForPromotion(int targetRow, int targetCol, char piece);
-    void handlePromotion(int targetRow, int targetCol, char piece);
-    void makeBotMove();
-    void updateBotState();  // Non-blocking bot state machine
+    void stopStockfishClient();
+    void cancelBotMove();
+
+    bool isBotTurn() const;
+    BotDifficulty currentBotDifficulty() const;
+    void startBotMove();
+    void updateBotState();
+    void handleBotResponse(const String& response);
+    void botRequestFailed(const char* reason);
+
+    void afterPositionChange(bool requireSync);
+    void onMoveCompleted(const chess::Move& move);
+    void announceStatus();
+    void checkForBothKingsMissing();
+
+    void render();
+    void renderHints();
+    void renderGameOver();
     void showBotThinking();
     void showConnectionStatus();
-    void showBotMoveIndicator(int fromRow, int fromCol, int toRow, int toCol);
-    void updateMoveCompletion();  // Non-blocking move completion check
-    void printCurrentBoard();
-    void checkForBothKingsMissing();
-    
+
 public:
-    UnifiedChessGame(BoardDriver* boardDriver, ChessEngine* chessEngine);
+    UnifiedChessGame(BoardDriver* boardDriver);
     ~UnifiedChessGame();
-    
+
     void begin(PlayerType white, PlayerType black);
     void update();
     void reset();
-    
-    // Get current board state for WiFi display
+
+    // Current position as [rank][file] (rank 0 = rank 1, file 0 = a-file)
     void getBoardState(char boardState[8][8]);
-    
+
     // Get current FEN string
     String getFEN();
-    
-    // Set board state for editing/corrections
-    void setBoardState(char newBoardState[8][8]);
-    
+
+    // Replace the position after a board edit. editBoard comes from the web
+    // editor: editBoard[0] is rank 8 and editBoard[r][0] is the a-file.
+    void setBoardFromEditor(char editBoard[8][8]);
+
+    // Move detection was paused (board edit page): require the physical
+    // board to match again before detecting moves.
+    void resyncBoard();
+
     // PGN and undo functionality
     String getPGN();
     bool undoLastMove();
     bool canUndo();
-    
+
     // Evaluation
     float getEvaluation() { return currentEvaluation; }
-    
+
     // Player type getters
     PlayerType getWhitePlayer() { return whitePlayer; }
     PlayerType getBlackPlayer() { return blackPlayer; }
-    
+
+    bool isGameOver() const { return record.isOver(); }
+
     // Check if should return to game selection
     bool shouldReturnToGameSelection() { return shouldReturnToSelection; }
     void clearReturnToSelectionFlag() { shouldReturnToSelection = false; }
 };
 
 #endif // UNIFIED_CHESS_GAME_H
-

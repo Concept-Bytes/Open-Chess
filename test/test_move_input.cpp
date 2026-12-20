@@ -369,3 +369,21 @@ TEST_CASE("input: resync uses fresh readings, not the last stable one") {
     s.place("d2");
     CHECK(s.input.mode() == MoveInput::Mode::Play);
 }
+
+TEST_CASE("input: locked input accepts no moves and shows differences") {
+    Sim s(Position::initial());
+    s.input.lock();
+    s.tick(10);
+    CHECK(s.input.isLocked());
+    CHECK(!s.input.hasRequiredMove());
+    s.move("e2", "e4");
+    CHECK(s.moves.empty());
+    CHECK(s.hint("e2") == Hint::Missing);
+    CHECK(s.hint("e4") == Hint::Misplaced);
+    s.lift("e4");
+    s.place("e2");
+    CHECK(s.hint("e2") == Hint::None);
+    s.input.clearRequiredMove();
+    s.move("e2", "e4");
+    CHECK(s.moves == (Moves{"e2e4"}));
+}

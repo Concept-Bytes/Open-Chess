@@ -63,7 +63,12 @@ class MoveInput {
     // the player through a bot's move.
     void setRequiredMove(const Move& move);
     void clearRequiredMove();
-    bool hasRequiredMove() const { return requiredSet; }
+    bool hasRequiredMove() const { return requiredSet && required.isValid(); }
+    // Accept no moves at all (opponent thinking, game over). Differences from
+    // the expected position are shown as Missing/Misplaced. Cleared by
+    // clearRequiredMove(), setRequiredMove() or begin().
+    void lock();
+    bool isLocked() const { return requiredSet && !required.isValid(); }
 
     // Feeds a sensor sample (bit n = square n occupied). Returns true when a
     // move was completed; it is stored in completed. After that the input

@@ -1,6 +1,7 @@
 #ifndef BOARD_DRIVER_H
 #define BOARD_DRIVER_H
 
+#include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
 
 // ---------------------------
@@ -30,6 +31,12 @@
 // ---------------------------
 // Board Driver Class
 // ---------------------------
+//
+// All public functions use standard board coordinates:
+//   row = rank index (0 = rank 1, 7 = rank 8)
+//   col = file index (0 = a-file, 7 = h-file)
+// The mapping to the physical sensor matrix and LED strip lives in
+// physicalColumn() and getPixelIndex() only.
 class BoardDriver {
 private:
     Adafruit_NeoPixel strip;
@@ -40,11 +47,15 @@ private:
     
     void loadShiftRegister(byte data);
     int getPixelIndex(int row, int col);
+    // The sensor columns and LED strip run from the h-file to the a-file.
+    static int physicalColumn(int file) { return 7 - file; }
 
 public:
     BoardDriver();
     void begin();
     void readSensors();
+    // Occupancy of the last readSensors() as a bitmask: bit (row * 8 + col).
+    uint64_t getOccupancy();
     bool getSensorState(int row, int col);
     bool getSensorPrev(int row, int col);
     void updateSensorPrev();
@@ -62,10 +73,8 @@ public:
     void blinkSquare(int row, int col, int times = 3);
     void highlightSquare(int row, int col, uint32_t color);
     
-    // Setup Functions
-    bool checkInitialBoard(const char initialBoard[8][8]);
-    void updateSetupDisplay(const char initialBoard[8][8]);
-    void printBoardState(const char initialBoard[8][8]);
+    // Prints the sensor grid (rank 8 at the top, a-file on the left).
+    void printOccupancy();
 };
 
 #endif // BOARD_DRIVER_H

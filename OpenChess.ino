@@ -1,5 +1,4 @@
 #include "board_driver.h"
-#include "chess_engine.h"
 #include "sensor_test.h"
 #include "crash_logger.h"
 #include "unified_chess_game.h"
@@ -32,9 +31,8 @@ enum GameMode {
 
 // Global instances
 BoardDriver boardDriver;
-ChessEngine chessEngine;
 SensorTest sensorTest(&boardDriver);
-UnifiedChessGame unifiedGame(&boardDriver, &chessEngine);
+UnifiedChessGame unifiedGame(&boardDriver);
 
 #ifdef ENABLE_WIFI
 WiFiManager wifiManager;
@@ -62,7 +60,6 @@ void showGameSelection();
 void handleGameSelection();
 void initializeSelectedMode(GameMode mode);
 void displayPauseModeComparison();
-PlayerType getPlayerTypeFromPosition(int row, int col);
 
 // ---------------------------
 // SETUP
@@ -156,14 +153,10 @@ void setup() {
   // Show game selection interface
   showGameSelection();
   
-  Serial.println("DEBUG: Game selection LEDs should now be visible");
-  Serial.println("Four white LEDs should be lit in the center of the board:");
-  Serial.println("Position 1 (3,3): Chess Moves (Human vs Human)");
-  Serial.println("Position 2 (3,4): Chess Bot (Human vs AI)");
-  Serial.println("Position 3 (4,3): Black AI Stockfish (Hard)");
-  Serial.println("Position 4 (4,4): Sensor Test");
-  Serial.println();
-  Serial.println("Place any chess piece on a white LED to select that mode");
+  Serial.println("Choose players by placing a piece on a lit square:");
+  Serial.println("  Rank 4 (white player) and rank 5 (black player), files h..e:");
+  Serial.println("  white = Human, green = Easy AI, yellow = Medium AI, orange = Hard AI");
+  Serial.println("  Red square on d5: Sensor Test");
   Serial.println("================================================");
   Serial.println("         Setup Complete - Entering Main Loop");
   Serial.println("================================================");
@@ -206,55 +199,12 @@ void loop() {
     
     bool undoSuccess = false;
     if (currentMode == MODE_UNIFIED_GAME && modeInitialized) {
-      if (unifiedGame.canUndo()) {
-        // Get board state before undo for debug
-        char boardBefore[8][8];
-        unifiedGame.getBoardState(boardBefore);
-        Serial.println("DEBUG: Board state before undo (first row):");
-        for (int c = 0; c < 8; c++) {
-          Serial.print("  [0][");
-          Serial.print(c);
-          Serial.print("] = '");
-          char p = boardBefore[0][c];
-          if (p == ' ') {
-            Serial.print("(space)");
-          } else {
-            Serial.print(p);
-          }
-          Serial.println("'");
-        }
-        
-        undoSuccess = unifiedGame.undoLastMove();
-        
-        if (undoSuccess) {
-          Serial.println("Move undone successfully");
-          
-          // Get board state after undo for debug
-          char boardAfter[8][8];
-          unifiedGame.getBoardState(boardAfter);
-          Serial.println("DEBUG: Board state after undo (first row):");
-          for (int c = 0; c < 8; c++) {
-            Serial.print("  [0][");
-            Serial.print(c);
-            Serial.print("] = '");
-            char p = boardAfter[0][c];
-            if (p == ' ') {
-              Serial.print("(space)");
-            } else {
-              Serial.print(p);
-            }
-            Serial.println("'");
-          }
-        } else {
-          Serial.println("Failed to undo move");
-        }
-      } else {
-        Serial.println("No moves to undo");
-      }
+      undoSuccess = unifiedGame.undoLastMove();
+      Serial.println(undoSuccess ? "Move undone" : "No moves to undo");
     } else {
       Serial.println("Warning: Undo requested but not in a supported mode");
     }
-    
+
     wifiManager.setUndoResult(undoSuccess);
     wifiManager.clearUndoRequest();
   }
@@ -264,23 +214,12 @@ void loop() {
   if (wifiManager.getPendingBoardEdit(editBoard)) {
     Serial.println("Applying board edit from WiFi interface...");
     
-    // Debug: Print first few squares of received board
-    Serial.println("DEBUG: Received board (first row, first 4 cols):");
-    for (int c = 0; c < 4; c++) {
-      Serial.print("  [0][");
-      Serial.print(c);
-      Serial.print("] = '");
-      Serial.print(editBoard[0][c]);
-      Serial.println("'");
-    }
-    
     if (currentMode == MODE_UNIFIED_GAME && modeInitialized) {
-      unifiedGame.setBoardState(editBoard);
-      Serial.println("Board edit applied to Unified Game mode");
+      unifiedGame.setBoardFromEditor(editBoard);
     } else {
       Serial.println("Warning: Board edit received but no active game mode");
     }
-    
+
     wifiManager.clearPendingEdit();
   }
   
@@ -358,6 +297,12 @@ void loop() {
 #ifdef ENABLE_WIFI
     isPaused = wifiManager.isMoveDetectionPaused();
 #endif
+    static bool wasPaused = false;
+    if (wasPaused && !isPaused && currentMode == MODE_UNIFIED_GAME && modeInitialized) {
+      // Pieces may have been moved while paused: wait for the board to match.
+      unifiedGame.resyncBoard();
+    }
+    wasPaused = isPaused;
     if (!isPaused) {
       switch (currentMode) {
         case MODE_SENSOR_TEST:
@@ -396,315 +341,90 @@ void loop() {
 // GAME SELECTION FUNCTIONS
 // ---------------------------
 
-void showGameSelection() {
-  // Clear all LEDs first
-  boardDriver.clearAllLEDs();
-  
-  // White side selection (rank 4, row 3 in array): a4, b4, c4, d4
-  // a4 (col 0, row 3) = Human - White
-  boardDriver.setSquareLED(3, 0, 0, 0, 0, 255);  // White LED
-  // b4 (col 1, row 3) = Easy AI - Green
-  boardDriver.setSquareLED(3, 1, 0, 255, 0);  // Green
-  // c4 (col 2, row 3) = Medium AI - Yellow
-  boardDriver.setSquareLED(3, 2, 255, 255, 0);  // Yellow
-  // d4 (col 3, row 3) = Hard AI - Orange
-  boardDriver.setSquareLED(3, 3, 255, 165, 0);  // Orange
-  
-  // Black side selection (rank 5, row 4 in array): a5, b5, c5, d5
-  // a5 (col 0, row 4) = Human - White
-  boardDriver.setSquareLED(4, 0, 0, 0, 0, 255);  // White LED
-  // b5 (col 1, row 4) = Easy AI - Green
-  boardDriver.setSquareLED(4, 1, 0, 255, 0);  // Green
-  // c5 (col 2, row 4) = Medium AI - Yellow
-  boardDriver.setSquareLED(4, 2, 255, 255, 0);  // Yellow
-  // d5 (col 3, row 4) = Hard AI - Orange
-  boardDriver.setSquareLED(4, 3, 255, 165, 0);  // Orange
-  
-  // Sensor Test (row 4, col 4) - Red
-  boardDriver.setSquareLED(4, 4, 255, 0, 0);
-  
+// Player options are on rank 4 (white) and rank 5 (black). Option i sits on
+// physical column i of the sensor matrix, which is file h, g, f, e.
+const int SELECTION_FILES[4] = {7, 6, 5, 4};
+const int WHITE_SELECTION_RANK = 3;  // rank 4
+const int BLACK_SELECTION_RANK = 4;  // rank 5
+const int SENSOR_TEST_RANK = 4;      // d5
+const int SENSOR_TEST_FILE = 3;
+const PlayerType SELECTION_PLAYERS[4] = {PLAYER_HUMAN, PLAYER_BOT_EASY, PLAYER_BOT_MEDIUM, PLAYER_BOT_HARD};
+const char* PLAYER_NAMES[4] = {"Human", "Easy AI", "Medium AI", "Hard AI"};
+
+void setSelectionLED(int rank, int option) {
+  int file = SELECTION_FILES[option];
+  switch (option) {
+    case 0: boardDriver.setSquareLED(rank, file, 0, 0, 0, 255); break;  // Human - white
+    case 1: boardDriver.setSquareLED(rank, file, 0, 255, 0); break;     // Easy AI - green
+    case 2: boardDriver.setSquareLED(rank, file, 255, 255, 0); break;   // Medium AI - yellow
+    case 3: boardDriver.setSquareLED(rank, file, 255, 165, 0); break;   // Hard AI - orange
+  }
+}
+
+// Draws the selection squares: all options for a side that has not chosen
+// yet, only the chosen option otherwise. flashOption/flashRank blink green.
+void drawGameSelection(int flashRank = -1, int flashOption = -1) {
+  for (int row = 0; row < 8; row++)
+    for (int col = 0; col < 8; col++)
+      boardDriver.setSquareLED(row, col, 0, 0, 0, 0);
+  for (int option = 0; option < 4; option++) {
+    if (!whiteSelected || selectedWhiteCol == option) setSelectionLED(WHITE_SELECTION_RANK, option);
+    if (!blackSelected || selectedBlackCol == option) setSelectionLED(BLACK_SELECTION_RANK, option);
+  }
+  if (!whiteSelected && !blackSelected) boardDriver.setSquareLED(SENSOR_TEST_RANK, SENSOR_TEST_FILE, 255, 0, 0);
+  if (flashOption >= 0) boardDriver.setSquareLED(flashRank, SELECTION_FILES[flashOption], 0, 255, 0);
   boardDriver.showLEDs();
 }
 
-PlayerType getPlayerTypeFromPosition(int row, int col) {
-  // White selection: rank 4 (row 3 in array)
-  if (row == 3) {
-    switch(col) {
-      case 0: return PLAYER_HUMAN;      // a4
-      case 1: return PLAYER_BOT_EASY;   // b4
-      case 2: return PLAYER_BOT_MEDIUM;// c4
-      case 3: return PLAYER_BOT_HARD;   // d4
-      default: return PLAYER_HUMAN;
-    }
+void showGameSelection() {
+  drawGameSelection();
+}
+
+void flashSelection(int rank, int option) {
+  for (int i = 0; i < 3; i++) {
+    drawGameSelection(rank, option);
+    delay(200);
+    drawGameSelection();
+    delay(200);
   }
-  // Black selection: rank 5 (row 4 in array)
-  else if (row == 4) {
-    switch(col) {
-      case 0: return PLAYER_HUMAN;      // a5
-      case 1: return PLAYER_BOT_EASY;   // b5
-      case 2: return PLAYER_BOT_MEDIUM;// c5
-      case 3: return PLAYER_BOT_HARD;   // d5
-      default: return PLAYER_HUMAN;
-    }
-  }
-  return PLAYER_HUMAN;
 }
 
 void handleGameSelection() {
   boardDriver.readSensors();
-  
-  // Update display to show current selection state (only if not in the middle of a selection animation)
-  static unsigned long lastSelectionTime = 0;
-  static bool inSelectionAnimation = false;
-  
-  if (!inSelectionAnimation && millis() - lastSelectionTime > 600) { // Only update display if not recently selected
-    if (whiteSelected && !blackSelected) {
-      // White selected, show selected white + all black options
-      boardDriver.clearAllLEDs();
-      if (selectedWhiteCol >= 0) {
-        // Use original color for selected white square
-        switch(selectedWhiteCol) {
-          case 0: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 0, 0, 255); break; // Human - White
-          case 1: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 255, 0); break; // Easy AI - Green
-          case 2: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 255, 0); break; // Medium AI - Yellow
-          case 3: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 165, 0); break; // Hard AI - Orange
-        }
-      }
-      // Show all black options
-      boardDriver.setSquareLED(4, 0, 0, 0, 0, 255);  // Human
-      boardDriver.setSquareLED(4, 1, 0, 255, 0);     // Easy AI
-      boardDriver.setSquareLED(4, 2, 255, 255, 0);   // Medium AI
-      boardDriver.setSquareLED(4, 3, 255, 165, 0);   // Hard AI
-      boardDriver.showLEDs();
-    } else if (!whiteSelected && blackSelected) {
-      // Black selected first, show selected black + all white options
-      boardDriver.clearAllLEDs();
-      if (selectedBlackCol >= 0) {
-        // Use original color for selected black square
-        switch(selectedBlackCol) {
-          case 0: boardDriver.setSquareLED(4, selectedBlackCol, 0, 0, 0, 255); break; // Human - White
-          case 1: boardDriver.setSquareLED(4, selectedBlackCol, 0, 255, 0); break; // Easy AI - Green
-          case 2: boardDriver.setSquareLED(4, selectedBlackCol, 255, 255, 0); break; // Medium AI - Yellow
-          case 3: boardDriver.setSquareLED(4, selectedBlackCol, 255, 165, 0); break; // Hard AI - Orange
-        }
-      }
-      // Show all white options
-      boardDriver.setSquareLED(3, 0, 0, 0, 0, 255);  // Human
-      boardDriver.setSquareLED(3, 1, 0, 255, 0);     // Easy AI
-      boardDriver.setSquareLED(3, 2, 255, 255, 0);   // Medium AI
-      boardDriver.setSquareLED(3, 3, 255, 165, 0);   // Hard AI
-      boardDriver.showLEDs();
-    } else if (whiteSelected && blackSelected) {
-      // Both selected, show only selected squares with original colors
-      boardDriver.clearAllLEDs();
-      if (selectedWhiteCol >= 0) {
-        switch(selectedWhiteCol) {
-          case 0: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 0, 0, 255); break; // Human - White
-          case 1: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 255, 0); break; // Easy AI - Green
-          case 2: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 255, 0); break; // Medium AI - Yellow
-          case 3: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 165, 0); break; // Hard AI - Orange
-        }
-      }
-      if (selectedBlackCol >= 0) {
-        switch(selectedBlackCol) {
-          case 0: boardDriver.setSquareLED(4, selectedBlackCol, 0, 0, 0, 255); break; // Human - White
-          case 1: boardDriver.setSquareLED(4, selectedBlackCol, 0, 255, 0); break; // Easy AI - Green
-          case 2: boardDriver.setSquareLED(4, selectedBlackCol, 255, 255, 0); break; // Medium AI - Yellow
-          case 3: boardDriver.setSquareLED(4, selectedBlackCol, 255, 165, 0); break; // Hard AI - Orange
-        }
-      }
-      boardDriver.showLEDs();
+
+  for (int option = 0; option < 4 && !whiteSelected; option++) {
+    if (boardDriver.getSensorState(WHITE_SELECTION_RANK, SELECTION_FILES[option])) {
+      selectedWhitePlayer = SELECTION_PLAYERS[option];
+      selectedWhiteCol = option;
+      whiteSelected = true;
+      Serial.print("White player selected: ");
+      Serial.println(PLAYER_NAMES[option]);
+      flashSelection(WHITE_SELECTION_RANK, option);
     }
   }
-  
-  // Check for white side selection (rank 4, row 3)
-  if (!whiteSelected) {
-    for (int col = 0; col < 4; col++) {
-      if (boardDriver.getSensorState(3, col)) {
-        selectedWhitePlayer = getPlayerTypeFromPosition(3, col);
-        selectedWhiteCol = col;
-        whiteSelected = true;
-        inSelectionAnimation = true;
-        Serial.print("White player selected: ");
-        switch(selectedWhitePlayer) {
-          case PLAYER_HUMAN: Serial.println("Human"); break;
-          case PLAYER_BOT_EASY: Serial.println("Easy AI"); break;
-          case PLAYER_BOT_MEDIUM: Serial.println("Medium AI"); break;
-          case PLAYER_BOT_HARD: Serial.println("Hard AI"); break;
-        }
-        // Flash the selected square
-        for (int i = 0; i < 3; i++) {
-          boardDriver.clearAllLEDs();
-          boardDriver.setSquareLED(3, col, 0, 255, 0);
-          // Keep all black options lit
-          boardDriver.setSquareLED(4, 0, 0, 0, 0, 255);  // Human
-          boardDriver.setSquareLED(4, 1, 0, 255, 0);     // Easy AI
-          boardDriver.setSquareLED(4, 2, 255, 255, 0);   // Medium AI
-          boardDriver.setSquareLED(4, 3, 255, 165, 0);   // Hard AI
-          boardDriver.showLEDs();
-          delay(200);
-          boardDriver.clearAllLEDs();
-          // Use original color for selected white square
-          switch(col) {
-            case 0: boardDriver.setSquareLED(3, col, 0, 0, 0, 255); break; // Human - White
-            case 1: boardDriver.setSquareLED(3, col, 0, 255, 0); break; // Easy AI - Green
-            case 2: boardDriver.setSquareLED(3, col, 255, 255, 0); break; // Medium AI - Yellow
-            case 3: boardDriver.setSquareLED(3, col, 255, 165, 0); break; // Hard AI - Orange
-          }
-          // Keep all black options lit
-          boardDriver.setSquareLED(4, 0, 0, 0, 0, 255);  // Human
-          boardDriver.setSquareLED(4, 1, 0, 255, 0);     // Easy AI
-          boardDriver.setSquareLED(4, 2, 255, 255, 0);   // Medium AI
-          boardDriver.setSquareLED(4, 3, 255, 165, 0);   // Hard AI
-          boardDriver.showLEDs();
-          delay(200);
-        }
-        // Keep selected white square (with original color) and all black options lit
-        boardDriver.clearAllLEDs();
-        switch(col) {
-          case 0: boardDriver.setSquareLED(3, col, 0, 0, 0, 255); break; // Human - White
-          case 1: boardDriver.setSquareLED(3, col, 0, 255, 0); break; // Easy AI - Green
-          case 2: boardDriver.setSquareLED(3, col, 255, 255, 0); break; // Medium AI - Yellow
-          case 3: boardDriver.setSquareLED(3, col, 255, 165, 0); break; // Hard AI - Orange
-        }
-        // Keep all black options lit
-        boardDriver.setSquareLED(4, 0, 0, 0, 0, 255);  // Human
-        boardDriver.setSquareLED(4, 1, 0, 255, 0);     // Easy AI
-        boardDriver.setSquareLED(4, 2, 255, 255, 0);   // Medium AI
-        boardDriver.setSquareLED(4, 3, 255, 165, 0);   // Hard AI
-        boardDriver.showLEDs();
-        lastSelectionTime = millis();
-        inSelectionAnimation = false;
-        delay(500);
-        break;
-      }
+
+  for (int option = 0; option < 4 && !blackSelected; option++) {
+    if (boardDriver.getSensorState(BLACK_SELECTION_RANK, SELECTION_FILES[option])) {
+      selectedBlackPlayer = SELECTION_PLAYERS[option];
+      selectedBlackCol = option;
+      blackSelected = true;
+      Serial.print("Black player selected: ");
+      Serial.println(PLAYER_NAMES[option]);
+      flashSelection(BLACK_SELECTION_RANK, option);
     }
   }
-  
-  // Check for black side selection (rank 5, row 4)
-  if (!blackSelected) {
-    for (int col = 0; col < 4; col++) {
-      if (boardDriver.getSensorState(4, col)) {
-        selectedBlackPlayer = getPlayerTypeFromPosition(4, col);
-        selectedBlackCol = col;
-        blackSelected = true;
-        inSelectionAnimation = true;
-        Serial.print("Black player selected: ");
-        switch(selectedBlackPlayer) {
-          case PLAYER_HUMAN: Serial.println("Human"); break;
-          case PLAYER_BOT_EASY: Serial.println("Easy AI"); break;
-          case PLAYER_BOT_MEDIUM: Serial.println("Medium AI"); break;
-          case PLAYER_BOT_HARD: Serial.println("Hard AI"); break;
-        }
-        // Flash the selected square
-        for (int i = 0; i < 3; i++) {
-          boardDriver.clearAllLEDs();
-          boardDriver.setSquareLED(4, col, 0, 255, 0);
-          // Also show white selection if it exists (with original color)
-          if (whiteSelected && selectedWhiteCol >= 0) {
-            switch(selectedWhiteCol) {
-              case 0: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 0, 0, 255); break; // Human - White
-              case 1: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 255, 0); break; // Easy AI - Green
-              case 2: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 255, 0); break; // Medium AI - Yellow
-              case 3: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 165, 0); break; // Hard AI - Orange
-            }
-          } else {
-            // Show all white options if white not yet selected
-            boardDriver.setSquareLED(3, 0, 0, 0, 0, 255);  // Human
-            boardDriver.setSquareLED(3, 1, 0, 255, 0);     // Easy AI
-            boardDriver.setSquareLED(3, 2, 255, 255, 0);   // Medium AI
-            boardDriver.setSquareLED(3, 3, 255, 165, 0);   // Hard AI
-          }
-          boardDriver.showLEDs();
-          delay(200);
-          boardDriver.clearAllLEDs();
-          // Use original color for selected black square
-          switch(col) {
-            case 0: boardDriver.setSquareLED(4, col, 0, 0, 0, 255); break; // Human - White
-            case 1: boardDriver.setSquareLED(4, col, 0, 255, 0); break; // Easy AI - Green
-            case 2: boardDriver.setSquareLED(4, col, 255, 255, 0); break; // Medium AI - Yellow
-            case 3: boardDriver.setSquareLED(4, col, 255, 165, 0); break; // Hard AI - Orange
-          }
-          if (whiteSelected && selectedWhiteCol >= 0) {
-            switch(selectedWhiteCol) {
-              case 0: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 0, 0, 255); break; // Human - White
-              case 1: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 255, 0); break; // Easy AI - Green
-              case 2: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 255, 0); break; // Medium AI - Yellow
-              case 3: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 165, 0); break; // Hard AI - Orange
-            }
-          } else {
-            // Show all white options if white not yet selected
-            boardDriver.setSquareLED(3, 0, 0, 0, 0, 255);  // Human
-            boardDriver.setSquareLED(3, 1, 0, 255, 0);     // Easy AI
-            boardDriver.setSquareLED(3, 2, 255, 255, 0);   // Medium AI
-            boardDriver.setSquareLED(3, 3, 255, 165, 0);   // Hard AI
-          }
-          boardDriver.showLEDs();
-          delay(200);
-        }
-        // Keep selected black square and all white options (or selected white if already selected)
-        boardDriver.clearAllLEDs();
-        switch(col) {
-          case 0: boardDriver.setSquareLED(4, col, 0, 0, 0, 255); break; // Human - White
-          case 1: boardDriver.setSquareLED(4, col, 0, 255, 0); break; // Easy AI - Green
-          case 2: boardDriver.setSquareLED(4, col, 255, 255, 0); break; // Medium AI - Yellow
-          case 3: boardDriver.setSquareLED(4, col, 255, 165, 0); break; // Hard AI - Orange
-        }
-        if (whiteSelected && selectedWhiteCol >= 0) {
-          switch(selectedWhiteCol) {
-            case 0: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 0, 0, 255); break; // Human - White
-            case 1: boardDriver.setSquareLED(3, selectedWhiteCol, 0, 255, 0); break; // Easy AI - Green
-            case 2: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 255, 0); break; // Medium AI - Yellow
-            case 3: boardDriver.setSquareLED(3, selectedWhiteCol, 255, 165, 0); break; // Hard AI - Orange
-          }
-        } else {
-          // Show all white options if white not yet selected
-          boardDriver.setSquareLED(3, 0, 0, 0, 0, 255);  // Human
-          boardDriver.setSquareLED(3, 1, 0, 255, 0);     // Easy AI
-          boardDriver.setSquareLED(3, 2, 255, 255, 0);   // Medium AI
-          boardDriver.setSquareLED(3, 3, 255, 165, 0);   // Hard AI
-        }
-        boardDriver.showLEDs();
-        lastSelectionTime = millis();
-        inSelectionAnimation = false;
-        delay(500);
-        break;
-      }
-    }
-  }
-  
-  // Check for sensor test (row 4, col 4)
-  if (boardDriver.getSensorState(4, 4)) {
+
+  if (!whiteSelected && !blackSelected && boardDriver.getSensorState(SENSOR_TEST_RANK, SENSOR_TEST_FILE)) {
     Serial.println("Sensor Test mode selected!");
     currentMode = MODE_SENSOR_TEST;
     modeInitialized = false;
-    whiteSelected = false;
-    blackSelected = false;
-    selectedWhiteCol = -1;
-    selectedBlackCol = -1;
     boardDriver.clearAllLEDs();
     delay(500);
+    return;
   }
-  
-  // If both sides are selected, start the unified game
+
   if (whiteSelected && blackSelected) {
     Serial.println("Both players selected! Starting unified chess game...");
-    Serial.print("White: ");
-    switch(selectedWhitePlayer) {
-      case PLAYER_HUMAN: Serial.println("Human"); break;
-      case PLAYER_BOT_EASY: Serial.println("Easy AI"); break;
-      case PLAYER_BOT_MEDIUM: Serial.println("Medium AI"); break;
-      case PLAYER_BOT_HARD: Serial.println("Hard AI"); break;
-    }
-    Serial.print("Black: ");
-    switch(selectedBlackPlayer) {
-      case PLAYER_HUMAN: Serial.println("Human"); break;
-      case PLAYER_BOT_EASY: Serial.println("Easy AI"); break;
-      case PLAYER_BOT_MEDIUM: Serial.println("Medium AI"); break;
-      case PLAYER_BOT_HARD: Serial.println("Hard AI"); break;
-    }
-    
-    // Start unified game mode
     currentMode = MODE_UNIFIED_GAME;
     modeInitialized = false;
     whiteSelected = false;
@@ -714,8 +434,8 @@ void handleGameSelection() {
     boardDriver.clearAllLEDs();
     delay(500);
   }
-  
-  delay(100);
+
+  delay(50);
 }
 
 void initializeSelectedMode(GameMode mode) {

@@ -65,6 +65,13 @@ void MoveInput::setRequiredMove(const Move& move) {
     recomputeHints();
 }
 
+void MoveInput::lock() {
+    required = Move();
+    requiredSet = true;
+    candidateSet = false;
+    recomputeHints();
+}
+
 void MoveInput::clearRequiredMove() {
     requiredSet = false;
     candidateSet = false;
@@ -139,6 +146,7 @@ uint64_t MoveInput::occupancyAfter(const Move& move) const {
 bool MoveInput::findMatch(Move& out) const {
     MoveList candidates;
     if (requiredSet) {
+        if (!required.isValid()) return false;  // Locked
         candidates.add(required);
     } else {
         pos.legalMoves(candidates);
@@ -193,6 +201,13 @@ void MoveInput::computeSyncHints(Hint* out) const {
 }
 
 void MoveInput::computeRequiredHints(Hint* out) const {
+    if (!required.isValid()) {  // Locked: only show differences
+        for (int sq = 0; sq < 64; sq++) {
+            if (has(expected, sq) && !has(stable, sq)) out[sq] = Hint::Missing;
+            else if (!has(expected, sq) && has(stable, sq)) out[sq] = Hint::Misplaced;
+        }
+        return;
+    }
     MoveEffects fx = pos.effectsOf(required);
     uint64_t target = occupancyAfter(required);
     uint64_t involved = bit(required.from) | bit(required.to);
