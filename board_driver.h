@@ -51,6 +51,12 @@ private:
     bool sensorState[8][8];
     bool sensorPrev[8][8];
     
+    // Copy of the last frame sent to the strip (4 bytes per GRBW pixel).
+    uint8_t lastShown[LED_COUNT * 4];
+    unsigned long lastShowAt;
+    static const unsigned long LED_REFRESH_MS = 2000;
+    void pushFrame();
+
     void loadShiftRegister(byte data);
     int getPixelIndex(int row, int col);
     // The sensor columns and LED strip run from the h-file to the a-file.

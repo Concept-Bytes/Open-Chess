@@ -1,11 +1,13 @@
 #include "board_driver.h"
 #include <math.h>
+#include <string.h>
 
 // ---------------------------
 // BoardDriver Implementation
 // ---------------------------
 
-BoardDriver::BoardDriver() : strip(LED_COUNT, LED_PIN, NEO_GRBW + NEO_KHZ800) {
+BoardDriver::BoardDriver() : strip(LED_COUNT, LED_PIN, NEO_GRBW + NEO_KHZ800), lastShowAt(0) {
+    memset(lastShown, 0, sizeof(lastShown));
     // Initialize column pins
     int tempColPins[NUM_COLS] = COL_PINS;
     for (int i = 0; i < NUM_COLS; i++) {
@@ -26,7 +28,7 @@ BoardDriver::BoardDriver() : strip(LED_COUNT, LED_PIN, NEO_GRBW + NEO_KHZ800) {
 void BoardDriver::begin() {
     // Initialize NeoPixel strip
     strip.begin();
-    strip.show(); // turn off all pixels
+    pushFrame(); // turn off all pixels
     strip.setBrightness(BRIGHTNESS);
 
     // Setup shift register control pins
@@ -116,7 +118,7 @@ void BoardDriver::clearAllLEDs() {
     for (int i = 0; i < LED_COUNT; i++) {
         strip.setPixelColor(i, 0);
     }
-    strip.show();
+    pushFrame();
 }
 
 void BoardDriver::setSquareLED(int row, int col, uint32_t color) {
@@ -129,8 +131,20 @@ void BoardDriver::setSquareLED(int row, int col, uint8_t r, uint8_t g, uint8_t b
     strip.setPixelColor(pixelIndex, strip.Color(r, g, b, w));
 }
 
-void BoardDriver::showLEDs() {
+void BoardDriver::pushFrame() {
     strip.show();
+    memcpy(lastShown, strip.getPixels(), sizeof(lastShown));
+    lastShowAt = millis();
+}
+
+void BoardDriver::showLEDs() {
+    // Only send a frame that changed (plus a periodic refresh). Every frame
+    // sent is a chance for WiFi interrupts to garble the timing-critical LED
+    // signal, which shows up as flicker on an otherwise static board.
+    if (memcmp(strip.getPixels(), lastShown, sizeof(lastShown)) == 0 &&
+        millis() - lastShowAt < LED_REFRESH_MS)
+        return;
+    pushFrame();
 }
 
 void BoardDriver::highlightSquare(int row, int col, uint32_t color) {
@@ -142,10 +156,10 @@ void BoardDriver::blinkSquare(int row, int col, int times) {
     int pixelIndex = getPixelIndex(row, col);
     for (int i = 0; i < times; i++) {
         strip.setPixelColor(pixelIndex, strip.Color(0, 0, 0, 255));
-        strip.show();
+        pushFrame();
         delay(200);
         strip.setPixelColor(pixelIndex, 0);
-        strip.show();
+        pushFrame();
         delay(200);
     }
 }
@@ -168,7 +182,7 @@ void BoardDriver::fireworkAnimation() {
                     strip.setPixelColor(pixelIndex, 0);
             }
         }
-        strip.show();
+        pushFrame();
         delay(100);
     }
     
@@ -186,7 +200,7 @@ void BoardDriver::fireworkAnimation() {
                     strip.setPixelColor(pixelIndex, 0);
             }
         }
-        strip.show();
+        pushFrame();
         delay(100);
     }
     
@@ -204,7 +218,7 @@ void BoardDriver::fireworkAnimation() {
                     strip.setPixelColor(pixelIndex, 0);
             }
         }
-        strip.show();
+        pushFrame();
         delay(100);
     }
     
@@ -239,7 +253,7 @@ void BoardDriver::captureAnimation() {
                 }
             }
         }
-        strip.show();
+        pushFrame();
         delay(150);
     }
     
@@ -262,7 +276,7 @@ void BoardDriver::promotionAnimation(int col) {
                 strip.setPixelColor(pixelIndex, 0);
             }
         }
-        strip.show();
+        pushFrame();
         delay(100);
     }
     
@@ -271,7 +285,7 @@ void BoardDriver::promotionAnimation(int col) {
         int pixelIndex = getPixelIndex(row, col);
         strip.setPixelColor(pixelIndex, 0);
     }
-    strip.show();
+    pushFrame();
 }
 
 void BoardDriver::printOccupancy() {
