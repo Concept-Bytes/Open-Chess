@@ -353,3 +353,19 @@ TEST_CASE("input: no detection while waiting for the next position") {
     occ = (occ & ~bit("e7")) | bit("e5");
     for (int i = 0; i < 100; i++) CHECK(!input.update(occ, t += 10, m));
 }
+
+TEST_CASE("input: resync uses fresh readings, not the last stable one") {
+    // The board matched, then pieces were moved while nobody was polling the
+    // input (move detection paused). A resync must not trust the old reading.
+    Sim s(Position::initial());
+    s.wait(200);
+    s.sensors = (s.sensors & ~bit("d2")) | bit("d4");  // d2-d4 played while paused
+    s.input.begin(s.pos, true);
+    s.wait(1000);
+    CHECK(s.moves.empty());
+    CHECK(s.input.mode() == MoveInput::Mode::Sync);
+    CHECK(s.hint("d4") == Hint::Misplaced);
+    s.lift("d4");
+    s.place("d2");
+    CHECK(s.input.mode() == MoveInput::Mode::Play);
+}

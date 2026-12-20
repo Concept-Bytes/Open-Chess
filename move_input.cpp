@@ -47,7 +47,14 @@ void MoveInput::begin(const Position& position, bool requireSync) {
     requiredSet = false;
     candidateSet = false;
     touched = 0;
-    currentMode = requireSync && !(haveStable && stable == expected) ? Mode::Sync : Mode::Play;
+    if (requireSync) {
+        // Decide from fresh readings: the last stable reading may be stale
+        // (e.g. move detection was paused while pieces were moved).
+        currentMode = Mode::Sync;
+        haveStable = false;
+    } else {
+        currentMode = Mode::Play;
+    }
     recomputeHints();
 }
 
