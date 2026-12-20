@@ -69,11 +69,17 @@ void BoardDriver::loadShiftRegister(byte data) {
 void BoardDriver::readSensors() {
     for (int row = 0; row < 8; row++) {
         loadShiftRegister(rowPatterns[row]);
-        delayMicroseconds(100);
-        for (int pin = 0; pin < NUM_COLS; pin++) {
-            int sensorVal = digitalRead(colPins[pin]);
-            sensorState[row][physicalColumn(pin)] = (sensorVal == LOW);
+        delayMicroseconds(ROW_SETTLE_US);
+        // Majority of a few samples per square: a single bad read (supply dip
+        // from the LEDs or the WiFi radio) does not decide the result.
+        uint8_t votes[NUM_COLS] = {0};
+        for (int sample = 0; sample < SENSOR_SAMPLES; sample++) {
+            if (sample > 0) delayMicroseconds(SAMPLE_GAP_US);
+            for (int pin = 0; pin < NUM_COLS; pin++)
+                if (digitalRead(colPins[pin]) == LOW) votes[pin]++;
         }
+        for (int pin = 0; pin < NUM_COLS; pin++)
+            sensorState[row][physicalColumn(pin)] = votes[pin] * 2 > SENSOR_SAMPLES;
     }
     loadShiftRegister(0x00);
 }

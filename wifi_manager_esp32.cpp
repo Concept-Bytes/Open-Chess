@@ -50,6 +50,9 @@ void WiFiManagerESP32::begin() {
     if (!WiFi.softAP(AP_SSID, AP_PASSWORD)) {
         Serial.println("ERROR: Failed to create Access Point!");
     }
+    // Full transmit power (about 20 dBm) draws current spikes that disturb
+    // the hall sensors on a USB-powered board. 11 dBm covers a house.
+    WiFi.setTxPower(WIFI_POWER_11dBm);
 
     // Join a network: credentials saved from the web page win over
     // arduino_secrets.h.
@@ -123,6 +126,7 @@ bool WiFiManagerESP32::connectToWiFi(const String& ssid, const String& password)
     WiFi.mode(WIFI_AP_STA);  // Keep the access point running
     WiFi.disconnect();
     WiFi.begin(ssid.c_str(), password.c_str());
+    WiFi.setTxPower(WIFI_POWER_11dBm);
 
     for (int attempt = 0; attempt < 20 && WiFi.status() != WL_CONNECTED; attempt++) delay(500);
 

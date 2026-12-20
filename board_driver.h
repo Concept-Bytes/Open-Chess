@@ -20,6 +20,12 @@
 #define LED_COUNT   (NUM_ROWS * NUM_COLS)
 #define BRIGHTNESS  125  // LED brightness: 0-255 (0=off, 255=max). Current: 255 (100% max brightness)
 
+// Sensor scanning: wait after selecting a row, then take a majority vote of
+// several samples per square.
+#define ROW_SETTLE_US   300
+#define SENSOR_SAMPLES  3
+#define SAMPLE_GAP_US   50
+
 // Shift Register (74HC594) Pins
 #define SER_PIN     2   // Serial data input (74HC594 pin 14)
 #define SRCLK_PIN   3   // Shift register clock (pin 11)

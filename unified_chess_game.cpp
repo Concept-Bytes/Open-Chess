@@ -729,6 +729,7 @@ bool UnifiedChessGame::connectToWiFi() {
     WiFi.mode((WiFi.getMode() & WIFI_AP) ? WIFI_AP_STA : WIFI_STA);
     if (WiFi.SSID().length() > 0) WiFi.begin();
     else WiFi.begin(SECRET_SSID, SECRET_PASS);
+    WiFi.setTxPower(WIFI_POWER_11dBm);  // See WiFiManagerESP32::begin()
 
     int attempts = 0;
     while (WiFi.status() != WL_CONNECTED && attempts < 20) {
