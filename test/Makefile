@@ -12,7 +12,8 @@ CXXFLAGS ?= -std=c++17 -O1 -g -Wall -Wextra -Wno-unused-parameter
 CPPFLAGS += -I. -Istubs -I..
 
 FIRMWARE_SRCS = \
-	../chess_engine.cpp
+	../chess_engine.cpp \
+	../chess_position.cpp
 
 TEST_SRCS = $(wildcard test_*.cpp) stubs/arduino_stub.cpp
 
