@@ -58,15 +58,15 @@ void SensorTest::update() {
         }
     }
     
-    // Clear all LEDs first
-    boardDriver->clearAllLEDs();
-    
-    // Light up squares where pieces are detected
+    // Build the whole frame before sending it: detected pieces white, the
+    // rest off. (Clearing with clearAllLEDs() here would send a dark frame
+    // every cycle and make the board blink.)
     for (int row = 0; row < 8; row++) {
         for (int col = 0; col < 8; col++) {
             if (boardDriver->getSensorState(row, col)) {
-                // Light up detected pieces in white
                 boardDriver->setSquareLED(row, col, 0, 0, 0, 255);
+            } else {
+                boardDriver->setSquareLED(row, col, 0, 0, 0, 0);
             }
         }
     }
