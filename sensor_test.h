@@ -9,9 +9,7 @@
 class SensorTest {
 private:
     BoardDriver* boardDriver;
-    
-    // Expected initial configuration for testing
-    static const char INITIAL_BOARD[8][8];
+
 
 public:
     SensorTest(BoardDriver* bd);

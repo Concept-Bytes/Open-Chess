@@ -70,12 +70,20 @@ void BoardDriver::readSensors() {
     for (int row = 0; row < 8; row++) {
         loadShiftRegister(rowPatterns[row]);
         delayMicroseconds(100);
-        for (int col = 0; col < NUM_COLS; col++) {
-            int sensorVal = digitalRead(colPins[col]);
-            sensorState[row][col] = (sensorVal == LOW);
+        for (int pin = 0; pin < NUM_COLS; pin++) {
+            int sensorVal = digitalRead(colPins[pin]);
+            sensorState[row][physicalColumn(pin)] = (sensorVal == LOW);
         }
     }
     loadShiftRegister(0x00);
+}
+
+uint64_t BoardDriver::getOccupancy() {
+    uint64_t occupancy = 0;
+    for (int row = 0; row < 8; row++)
+        for (int col = 0; col < 8; col++)
+            if (sensorState[row][col]) occupancy |= (uint64_t)1 << (row * 8 + col);
+    return occupancy;
 }
 
 bool BoardDriver::getSensorState(int row, int col) {
@@ -95,7 +103,7 @@ void BoardDriver::updateSensorPrev() {
 }
 
 int BoardDriver::getPixelIndex(int row, int col) {
-    return col * NUM_COLS + (7 - row);
+    return physicalColumn(col) * NUM_COLS + (7 - row);
 }
 
 void BoardDriver::clearAllLEDs() {
@@ -260,61 +268,15 @@ void BoardDriver::promotionAnimation(int col) {
     strip.show();
 }
 
-bool BoardDriver::checkInitialBoard(const char initialBoard[8][8]) {
-    readSensors();
-    bool allPresent = true;
-    for (int row = 0; row < 8; row++) {
+void BoardDriver::printOccupancy() {
+    Serial.println("  a b c d e f g h");
+    for (int row = 7; row >= 0; row--) {
+        Serial.print(row + 1);
         for (int col = 0; col < 8; col++) {
-            if (initialBoard[row][col] != ' ' && !sensorState[row][col]) {
-                allPresent = false;
-            }
+            Serial.print(sensorState[row][col] ? " X" : " .");
         }
+        Serial.print("  ");
+        Serial.println(row + 1);
     }
-    return allPresent;
-}
-
-void BoardDriver::updateSetupDisplay(const char initialBoard[8][8]) {
-    for (int row = 0; row < 8; row++) {
-        for (int col = 0; col < 8; col++) {
-            int pixelIndex = getPixelIndex(row, col);
-            
-            // Check if a piece is detected on this square
-            if (sensorState[row][col]) {
-                // Determine color based on where the piece is placed
-                if (row <= 1) {
-                    // Black side (top, rows 0-1) - White LED for black pieces
-                    strip.setPixelColor(pixelIndex, strip.Color(0, 0, 0, 255)); // White
-                } else if (row >= 6) {
-                    // White side (bottom, rows 6-7) - Blue LED for white pieces
-                    strip.setPixelColor(pixelIndex, strip.Color(0, 0, 255)); // Blue
-                } else {
-                    // Middle rows (rows 2-5) - Red to indicate error (piece shouldn't be here)
-                    strip.setPixelColor(pixelIndex, strip.Color(255, 0, 0)); // Red
-                }
-            } else {
-                // No piece detected - turn off LED
-                strip.setPixelColor(pixelIndex, 0);
-            }
-        }
-    }
-    strip.show();
-}
-
-void BoardDriver::printBoardState(const char initialBoard[8][8]) {
-    Serial.println("Current Board:");
-    for (int row = 0; row < 8; row++) {
-        Serial.print("{ ");
-        for (int col = 0; col < 8; col++) {
-            char displayChar = ' ';
-            if (initialBoard[row][col] != ' ') {
-                displayChar = sensorState[row][col] ? initialBoard[row][col] : '-';
-            }
-            Serial.print("'");
-            Serial.print(displayChar);
-            Serial.print("'");
-            if (col < 7) Serial.print(", ");
-        }
-        Serial.println(" },");
-    }
-    Serial.println();
+    Serial.println("  a b c d e f g h");
 }

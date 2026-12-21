@@ -1,21 +1,6 @@
 #include "sensor_test.h"
 #include <Arduino.h>
 
-// Expected initial configuration for sensor testing
-// Standard chess: Queen on her own color (white queen on light, black queen on dark)
-// Note: With corrected mapping, row 0 = rank 1, row 7 = rank 8
-// Code convention: uppercase = white, lowercase = black
-const char SensorTest::INITIAL_BOARD[8][8] = {
-  {'R', 'N', 'B', 'K', 'Q', 'B', 'N', 'R'},  // row 0 (rank 1 - white pieces at bottom)
-  {'P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'},  // row 1 (rank 2)
-  {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '},    // row 2 (rank 3)
-  {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '},    // row 3 (rank 4)
-  {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '},    // row 4 (rank 5)
-  {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '},    // row 5 (rank 6)
-  {'p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'},    // row 6 (rank 7)
-  {'r', 'n', 'b', 'k', 'q', 'b', 'n', 'r'}     // row 7 (rank 8 - black pieces at top)
-};
-
 SensorTest::SensorTest(BoardDriver* bd) : boardDriver(bd) {
 }
 
@@ -42,10 +27,7 @@ void SensorTest::update() {
             
             // Detect piece lift: was present, now not present
             if (wasPresent && !isPresent) {
-                // Convert to chess notation using correct mapping
-                // Columns are reversed: file = 'a' + (7 - col)
-                // Rows are reversed: rank = 1 + row
-                char file = 'a' + (7 - col);
+                char file = 'a' + col;
                 int rank = 1 + row;
                 
                 // Debug output
@@ -84,7 +66,7 @@ void SensorTest::update() {
     // Print board state periodically for debugging
     static unsigned long lastPrint = 0;
     if (millis() - lastPrint > 2000) { // Print every 2 seconds
-        boardDriver->printBoardState(INITIAL_BOARD);
+        boardDriver->printOccupancy();
         lastPrint = millis();
     }
     
