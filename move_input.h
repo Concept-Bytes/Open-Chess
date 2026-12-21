@@ -47,7 +47,14 @@ enum class Hint : uint8_t {
 
 class MoveInput {
    public:
+    // Each square is filtered on its own: its level rises while the sensor
+    // reads occupied and falls while it reads empty, and the square only
+    // changes state at the ends of the range. Brief dropouts on one square
+    // neither register as a lift nor hold back the rest of the board.
     static const unsigned long DEBOUNCE_MS = 60;
+    // Longest gap between samples that counts in full, so a single sample
+    // after a pause cannot flip a square by itself.
+    static const unsigned long MAX_SAMPLE_GAP_MS = 30;
     static const unsigned long SETTLE_MS = 300;
 
     enum class Mode : uint8_t { Sync, Play, WaitingForPosition };
@@ -90,8 +97,8 @@ class MoveInput {
     uint64_t expected;
     Mode currentMode;
 
-    uint64_t lastRaw;
-    unsigned long lastRawChange;
+    uint8_t level[64];  // ms, 0..DEBOUNCE_MS
+    unsigned long lastSample;
     uint64_t stable;
     bool haveStable;
     uint64_t touched;  // Expected-occupied squares seen empty during this move

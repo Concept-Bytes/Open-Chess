@@ -387,3 +387,33 @@ TEST_CASE("input: locked input accepts no moves and shows differences") {
     s.move("e2", "e4");
     CHECK(s.moves == (Moves{"e2e4"}));
 }
+
+TEST_CASE("input: a flickering sensor elsewhere does not block move detection") {
+    // A marginal sensor under a piece that is not moving drops out now and
+    // then. The move on the other side of the board must still be detected.
+    Sim s(Position::initial());
+    uint64_t a8 = bit("a8");
+    auto flickerWait = [&](unsigned long ms) {
+        for (unsigned long t = 0; t < ms; t += 10) {
+            s.sensors = ((t / 10) % 3 == 0) ? (s.sensors & ~a8) : (s.sensors | a8);
+            s.tick(10);
+        }
+        s.sensors |= a8;
+    };
+    s.sensors &= ~bit("e2");
+    flickerWait(150);
+    s.sensors |= bit("e4");
+    flickerWait(MoveInput::SETTLE_MS + 200);
+    CHECK(s.moves == (Moves{"e2e4"}));
+    CHECK(s.hint("a8") == Hint::None);
+}
+
+TEST_CASE("input: a single-sample glitch does not count as a lift") {
+    Sim s(Position::initial());
+    s.sensors &= ~bit("e2");
+    s.tick(10);
+    s.sensors |= bit("e2");
+    s.wait(200);
+    CHECK(s.hint("e2") == Hint::None);
+    CHECK(s.hint("e4") == Hint::None);
+}

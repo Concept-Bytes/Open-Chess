@@ -11,7 +11,12 @@ private:
     BoardDriver* boardDriver;
     unsigned long centreHeldSince;
     bool exitRequested;
+    // State changes per square since the last printout. A square that keeps
+    // changing while nobody touches it has a marginal sensor.
+    uint8_t changes[8][8];
 
+
+    void printChanges();
 
 public:
     SensorTest(BoardDriver* bd);
