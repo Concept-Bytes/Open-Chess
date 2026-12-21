@@ -1,4 +1,4 @@
-ÿş# Auto-generated header files (generated from html_source/ and js_source/)
+# Auto-generated header files (generated from html_source/ and js_source/)
 html/*.h
 js/*.h
 
@@ -20,3 +20,6 @@ yarn.lock
 # Secrets
 arduino_secrets.h
 
+
+# Host test build output
+test/build/

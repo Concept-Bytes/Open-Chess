@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main, restructure]
+  pull_request:
+
+jobs:
+  host-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run tests
+        run: make -C test
+
+  firmware:
+    name: Firmware build (Arduino Nano ESP32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: OpenChess
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Generate web headers
+        working-directory: OpenChess
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Use template secrets
+        working-directory: OpenChess
+        run: cp arduino_secrets_template.h arduino_secrets.h
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install core and libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install arduino:esp32
+          arduino-cli lib install "Adafruit NeoPixel"
+      - name: Compile
+        run: arduino-cli compile --fqbn arduino:esp32:nano_nora --warnings default OpenChess
