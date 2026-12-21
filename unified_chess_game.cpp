@@ -1,6 +1,7 @@
 #include "unified_chess_game.h"
 #include <Arduino.h>
 #include "arduino_secrets.h"
+#include "json_util.h"
 
 #if defined(ESP32) || defined(ESP8266)
   #include <WiFi.h>
@@ -64,11 +65,13 @@ UnifiedChessGame::UnifiedChessGame(BoardDriver* boardDriver) {
     drawnHintsVersion = 0;
     ledsNeedRedraw = true;
     gameOverShown = false;
+    editMode = false;
     status = GameStatus::Ongoing;
     cachedPgnPlies = -1;
     cachedPgnValid = false;
     engine = &defaultEngine;
     currentEvaluation = 0.0;
+    currentMate = 0;
     botState = BOT_IDLE;
     botRetryAt = 0;
     botRequestStartedAt = 0;
@@ -121,11 +124,13 @@ void UnifiedChessGame::begin(PlayerType white, PlayerType black) {
 
 void UnifiedChessGame::reset() {
     gameStarted = false;
+    editMode = false;
     setupComplete = false;
     shouldReturnToSelection = false;
     kingsLiftedSince = 0;
     cancelBotMove();
     currentEvaluation = 0.0;
+    currentMate = 0;
     record.reset();
     afterPositionChange(true);
 }
@@ -162,18 +167,56 @@ String UnifiedChessGame::getPGN() {
     return cachedPgn;
 }
 
-void UnifiedChessGame::setBoardFromEditor(char editBoard[8][8]) {
+bool UnifiedChessGame::replacePosition(const Position& position, const char** error) {
+    const char* problem = nullptr;
+    int whiteKings = 0, blackKings = 0;
+    for (int sq = 0; sq < 64; sq++) {
+        char piece = position.at(sq);
+        if (piece == 'K') whiteKings++;
+        if (piece == 'k') blackKings++;
+        if ((piece == 'P' || piece == 'p') && (chess::rankOf(sq) == 0 || chess::rankOf(sq) == 7))
+            problem = "Pawns cannot stand on the first or last rank";
+    }
+    if (whiteKings != 1 || blackKings != 1) problem = "Each side needs exactly one king";
+    else if (position.isAttacked(position.kingSquare(!position.whiteToMove), position.whiteToMove))
+        problem = "The side that just moved is in check";
+    if (problem) {
+        Serial.print("Board edit rejected: ");
+        Serial.println(problem);
+        if (error) *error = problem;
+        return false;
+    }
+
+    char fen[100];
+    position.toFEN(fen, sizeof(fen));
+    Serial.print("Position set: ");
+    Serial.println(fen);
+    record.reset(position);
+    currentEvaluation = 0;
+    currentMate = 0;
+    afterPositionChange(true);
+    Serial.println("Arrange the pieces as shown by the LEDs.");
+    return true;
+}
+
+bool UnifiedChessGame::loadFEN(const char* fen, const char** error) {
+    Position position;
+    if (!position.fromFEN(fen)) {
+        if (error) *error = "Invalid FEN";
+        return false;
+    }
+    return replacePosition(position, error);
+}
+
+bool UnifiedChessGame::setBoardFromEditor(char editBoard[8][8], const char** error) {
     // Build a FEN placement from the editor grid (row 0 = rank 8, col 0 = a-file).
     char fen[100];
     int n = 0;
-    int whiteKings = 0, blackKings = 0;
     for (int row = 0; row < 8; row++) {
         int empty = 0;
         for (int file = 0; file < 8; file++) {
             char piece = editBoard[row][file];
             if (piece == '\0' || !strchr("PNBRQKpnbrqk", piece)) piece = ' ';
-            if (piece == 'K') whiteKings++;
-            if (piece == 'k') blackKings++;
             if (piece == ' ') {
                 empty++;
                 continue;
@@ -186,11 +229,6 @@ void UnifiedChessGame::setBoardFromEditor(char editBoard[8][8]) {
         if (row < 7) fen[n++] = '/';
     }
     fen[n] = '\0';
-
-    if (whiteKings != 1 || blackKings != 1) {
-        Serial.println("Board edit rejected: each side needs exactly one king");
-        return;
-    }
 
     // Keep side to move and castling rights; rights that no longer fit the
     // placement are dropped by the FEN parser.
@@ -205,18 +243,100 @@ void UnifiedChessGame::setBoardFromEditor(char editBoard[8][8]) {
     castling[c] = '\0';
     snprintf(fen + n, sizeof(fen) - n, " %c %s - 0 %d", current.whiteToMove ? 'w' : 'b', castling,
              current.fullmoveNumber);
+    return loadFEN(fen, error);
+}
 
-    Position edited;
-    if (!edited.fromFEN(fen)) {
-        Serial.print("Board edit rejected, invalid position: ");
-        Serial.println(fen);
-        return;
+const char* UnifiedChessGame::phase() const {
+    if (!gameStarted) return "idle";
+    if (editMode) return "edit";
+    if (!setupComplete) return "setup";
+    if (status != GameStatus::Ongoing) return "game-over";
+    if (input.mode() != MoveInput::Mode::Play) return "sync";
+    if (isBotTurn()) {
+        if (botState == BOT_WAITING_FOR_PLAYER) return "bot-move";
+        if (botState == BOT_THINKING) return "bot-thinking";
+        return engine->isOnline() ? "bot-thinking" : "waiting-wifi";
     }
-    Serial.print("Board edited: ");
-    Serial.println(fen);
-    cancelBotMove();
-    record.reset(edited);
-    afterPositionChange(true);
+    return "play";
+}
+
+void UnifiedChessGame::writeStatusJson(String& out) {
+    const Position& pos = record.position();
+    char buf[100];
+
+    out += "{\"valid\":true,\"mode\":\"game\",\"phase\":\"";
+    out += phase();
+    out += "\",\"fen\":";
+    pos.toFEN(buf, sizeof(buf));
+    json::appendString(out, buf);
+    out += ",\"pgn\":";
+    json::appendString(out, getPGN().c_str());
+    out += ",\"turn\":\"";
+    out += pos.whiteToMove ? 'w' : 'b';
+    out += "\",\"white\":";
+    out += String((int)whitePlayer);
+    out += ",\"black\":";
+    out += String((int)blackPlayer);
+    out += ",\"status\":\"";
+    out += chess::gameStatusName(status);
+    out += "\",\"result\":\"";
+    out += record.result();
+    out += "\",\"check\":";
+    out += pos.inCheck() ? "true" : "false";
+    out += ",\"evaluation\":";
+    out += String((int)currentEvaluation);
+    out += ",\"mate\":";
+    out += String(currentMate);
+    out += ",\"editMode\":";
+    out += editMode ? "true" : "false";
+    out += ",\"plies\":";
+    out += String(record.plyCount());
+
+    out += ",\"lastMove\":\"";
+    if (const Move* last = record.lastMove()) {
+        Position::moveToUci(*last, buf);
+        out += buf;
+    }
+    out += "\",\"botMove\":\"";
+    if (botState == BOT_WAITING_FOR_PLAYER) {
+        Position::moveToUci(botMove, buf);
+        out += buf;
+        out += "\",\"botSan\":\"";
+        chess::moveToSan(pos, botMove, buf);
+        out += buf;
+    } else {
+        out += "\",\"botSan\":\"";
+    }
+    out += "\",\"online\":";
+    out += engine->isOnline() ? "true" : "false";
+    out += ",\"boardMatches\":";
+    out += input.boardMatches() ? "true" : "false";
+
+    // One character per square, a1..h8.
+    static const char HINT_CODES[] = ".Podxftrme";  // Order of chess::Hint
+    out += ",\"hints\":\"";
+    for (int sq = 0; sq < 64; sq++) {
+        int h = (int)input.hint(sq);
+        out += (h >= 0 && h < (int)sizeof(HINT_CODES) - 1) ? HINT_CODES[h] : '.';
+    }
+    out += "\",\"occupancy\":\"";
+    uint64_t occupancy = _boardDriver->getOccupancy();
+    for (int sq = 0; sq < 64; sq++) out += (occupancy >> sq) & 1 ? '1' : '0';
+    out += "\"}";
+}
+
+void UnifiedChessGame::setEditMode(bool on) {
+    if (on == editMode) return;
+    editMode = on;
+    if (on) {
+        cancelBotMove();
+        Serial.println("Edit mode: move detection paused. White = ok, red = extra piece, dim = missing piece.");
+    } else {
+        // Pieces may have moved: start over from the recorded position.
+        afterPositionChange(true);
+        Serial.println("Edit mode off. Arrange the pieces as shown by the LEDs to continue.");
+    }
+    ledsNeedRedraw = true;
 }
 
 void UnifiedChessGame::resyncBoard() {
@@ -251,6 +371,10 @@ void UnifiedChessGame::update() {
     if (!gameStarted) return;
 
     _boardDriver->readSensors();
+    if (editMode) {
+        renderEditMode();
+        return;
+    }
     Move move;
     bool completed = input.update(_boardDriver->getOccupancy(), millis(), move);
 
@@ -431,6 +555,25 @@ void UnifiedChessGame::renderGameOver() {
         _boardDriver->setSquareLED(chess::rankOf(blackKing), chess::fileOf(blackKing), blackColor.r, blackColor.g, blackColor.b, blackColor.w);
 }
 
+void UnifiedChessGame::renderEditMode() {
+    static unsigned long lastRender = 0;
+    if (!ledsNeedRedraw && millis() - lastRender < 100) return;
+    lastRender = millis();
+    ledsNeedRedraw = false;
+    const Position& pos = record.position();
+    uint64_t occupancy = _boardDriver->getOccupancy();
+    for (int sq = 0; sq < 64; sq++) {
+        bool sensed = occupancy & ((uint64_t)1 << sq);
+        bool expected = pos.at(sq) != ' ';
+        Color c = OFF;
+        if (sensed && expected) c = pieceColor(pos.at(sq), false);
+        else if (sensed) c = RED;
+        else if (expected) c = pieceColor(pos.at(sq), true);
+        _boardDriver->setSquareLED(chess::rankOf(sq), chess::fileOf(sq), c.r, c.g, c.b, c.w);
+    }
+    _boardDriver->showLEDs();
+}
+
 void UnifiedChessGame::showBotThinking() {
     // Pulse the four corners while waiting for the engine (or WiFi).
     uint8_t brightness = (sin(millis() / 500.0 * 0.6) + 1) * 127;
@@ -549,6 +692,7 @@ void UnifiedChessGame::handleBotResult(const stockfish::Result& result) {
         return;
     }
     currentEvaluation = result.centipawns();
+    currentMate = result.hasMate ? result.mate : 0;
     botMove = move;
     botState = BOT_WAITING_FOR_PLAYER;
     input.setRequiredMove(move);
@@ -580,9 +724,12 @@ bool UnifiedChessGame::connectToWiFi() {
     // The WiFi manager may already be connected (credentials from the web
     // interface or arduino_secrets.h).
     if (WiFi.status() == WL_CONNECTED) return true;
-    // Keep the access point (web interface) running while connecting.
+    // Keep the access point (web interface) running while connecting, and
+    // reuse the credentials last used by the WiFi manager if there are any.
     WiFi.mode((WiFi.getMode() & WIFI_AP) ? WIFI_AP_STA : WIFI_STA);
-    WiFi.begin(SECRET_SSID, SECRET_PASS);
+    if (WiFi.SSID().length() > 0) WiFi.begin();
+    else WiFi.begin(SECRET_SSID, SECRET_PASS);
+    WiFi.setTxPower(WIFI_POWER_11dBm);  // See WiFiManagerESP32::begin()
 
     int attempts = 0;
     while (WiFi.status() != WL_CONNECTED && attempts < 20) {

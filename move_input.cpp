@@ -29,8 +29,7 @@ int firstSquare(uint64_t v) {
 MoveInput::MoveInput()
     : expected(0),
       currentMode(Mode::Sync),
-      lastRaw(0),
-      lastRawChange(0),
+      lastSample(0),
       stable(0),
       haveStable(false),
       touched(0),
@@ -39,6 +38,7 @@ MoveInput::MoveInput()
       candidateSince(0),
       version(0) {
     for (Hint& h : hints) h = Hint::None;
+    for (uint8_t& l : level) l = 0;
 }
 
 void MoveInput::begin(const Position& position, bool requireSync) {
@@ -81,15 +81,31 @@ void MoveInput::clearRequiredMove() {
 bool MoveInput::update(uint64_t sensors, unsigned long nowMs, Move& completed) {
     if (!haveStable) {
         haveStable = true;
-        lastRaw = stable = sensors;
-        lastRawChange = nowMs;
+        stable = sensors;
+        for (int sq = 0; sq < 64; sq++) level[sq] = has(stable, sq) ? DEBOUNCE_MS : 0;
+        lastSample = nowMs;
         onStableChange(nowMs);
-    } else if (sensors != lastRaw) {
-        lastRaw = sensors;
-        lastRawChange = nowMs;
-    } else if (stable != lastRaw && nowMs - lastRawChange >= DEBOUNCE_MS) {
-        stable = lastRaw;
-        onStableChange(nowMs);
+    } else {
+        unsigned long dt = nowMs - lastSample;
+        lastSample = nowMs;
+        if (dt > MAX_SAMPLE_GAP_MS) dt = MAX_SAMPLE_GAP_MS;
+        uint64_t next = stable;
+        for (int sq = 0; sq < 64; sq++) {
+            int l = level[sq];
+            l += has(sensors, sq) ? (int)dt : -(int)dt;
+            if (l <= 0) {
+                l = 0;
+                next &= ~((uint64_t)1 << sq);
+            } else if (l >= (int)DEBOUNCE_MS) {
+                l = DEBOUNCE_MS;
+                next |= (uint64_t)1 << sq;
+            }
+            level[sq] = (uint8_t)l;
+        }
+        if (next != stable) {
+            stable = next;
+            onStableChange(nowMs);
+        }
     }
 
     if (currentMode == Mode::Play && candidateSet && stable == occupancyAfter(candidate) &&

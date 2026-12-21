@@ -35,6 +35,7 @@ private:
     uint32_t drawnHintsVersion;
     bool ledsNeedRedraw;
     bool gameOverShown;
+    bool editMode;           // Move detection off while pieces are rearranged
     chess::GameStatus status;  // Status of the current position (cached)
 
     // PGN is rebuilt only when the move list changes
@@ -45,7 +46,8 @@ private:
     // Bot-related
     StockfishClient defaultEngine;
     StockfishClient* engine;
-    float currentEvaluation;
+    float currentEvaluation;      // Centipawns, white's point of view
+    int currentMate;              // Moves to mate (+ white mates, - black mates), 0 = none
 
     enum BotState {
         BOT_IDLE = 0,
@@ -69,6 +71,8 @@ private:
     void botRequestFailed(const char* reason);
 
     void afterPositionChange(bool requireSync);
+    bool replacePosition(const chess::Position& position, const char** error);
+    const char* phase() const;
     void onMoveCompleted(const chess::Move& move);
     void announceStatus();
     void checkForBothKingsMissing();
@@ -76,6 +80,7 @@ private:
     void render();
     void renderHints();
     void renderGameOver();
+    void renderEditMode();
     void showBotThinking();
     void showConnectionStatus();
 
@@ -95,10 +100,24 @@ public:
 
     // Replace the position after a board edit. editBoard comes from the web
     // editor: editBoard[0] is rank 8 and editBoard[r][0] is the a-file.
-    void setBoardFromEditor(char editBoard[8][8]);
+    // Side to move and castling rights are kept. On failure the game is
+    // unchanged and *error (if given) says why.
+    bool setBoardFromEditor(char editBoard[8][8], const char** error = nullptr);
 
-    // Move detection was paused (board edit page): require the physical
-    // board to match again before detecting moves.
+    // Replace the position with a FEN (starts a new move history).
+    bool loadFEN(const char* fen, const char** error = nullptr);
+
+    // Game state for the web interface, as a JSON object.
+    void writeStatusJson(String& out);
+
+    // Edit mode: move detection and the bot are off, the LEDs compare the
+    // sensors with the position (white = ok, red = extra piece, dim piece
+    // colour = missing). Leaving edit mode always waits for the physical
+    // board to match the position before moves are detected again.
+    void setEditMode(bool on);
+    bool inEditMode() const { return editMode; }
+
+    // Require the physical board to match again before detecting moves.
     void resyncBoard();
 
     // PGN and undo functionality

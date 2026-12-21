@@ -80,7 +80,7 @@ TEST_CASE("game: setup LEDs show where the pieces belong") {
     f.lift("e4");
 
     f.place("e1");  // Placed piece: full brightness
-    CHECK_EQ(hw::white(f.led("e1")), 255);
+    CHECK_EQ(hw::white(f.led("e1")), DARK_SQUARE_GAIN);  // e1 is a dark square
 
     f.setUpInitialPosition();
     CHECK(f.logged("Board setup complete"));
@@ -319,7 +319,7 @@ TEST_CASE("bot: guides the player through the engine's reply") {
     CHECK_STR(f.engine.requests[0], AFTER_E4);
     f.engine.answers.push_back("e7e5");
     f.run(100);
-    CHECK_EQ(hw::white(f.led("e5")), 255);  // Destination lit
+    CHECK_EQ(hw::white(f.led("e5")), DARK_SQUARE_GAIN);  // e5 is a dark square  // Destination lit
     CHECK(f.logged("Bot plays e5"));
     CHECK(f.game.getEvaluation() < 0);
     f.move("e7", "e5");
@@ -428,4 +428,164 @@ TEST_CASE("bot: bot against bot plays both sides") {
     f.move("e7", "e5");
     CHECK_STR(f.pgn(), "1. e4 e5");
     CHECK_EQ(f.engine.requests.size(), 3u);
+}
+
+// ---------------------------------------------------------------------------
+// Edit mode, FEN loading and the web status
+// ---------------------------------------------------------------------------
+
+namespace {
+std::string status(UnifiedChessGame& game) {
+    String out;
+    game.writeStatusJson(out);
+    return out.c_str();
+}
+bool has(const std::string& haystack, const char* needle) { return haystack.find(needle) != std::string::npos; }
+}  // namespace
+
+TEST_CASE("edit mode: pieces can be moved freely, nothing is recorded") {
+    GameFixture f;
+    f.setUpInitialPosition();
+    f.game.setEditMode(true);
+    CHECK(has(status(f.game), "\"phase\":\"edit\""));
+    f.move("e2", "e4");
+    f.move("d7", "d5");
+    CHECK_STR(f.pgn(), "");
+    // LEDs compare sensors with the position: e2 missing (dim), e4 extra (red).
+    f.run(200);
+    CHECK(hw::red(f.led("e4")) > 0);
+    CHECK(hw::white(f.led("e2")) > 0 && hw::white(f.led("e2")) < 255);
+    CHECK_EQ(hw::white(f.led("e1")), DARK_SQUARE_GAIN);  // e1 is a dark square
+}
+
+TEST_CASE("edit mode: leaving it waits for the board to match") {
+    GameFixture f;
+    f.setUpInitialPosition();
+    f.game.setEditMode(true);
+    f.move("e2", "e4");  // Rearranged while editing
+    f.game.setEditMode(false);
+    f.run(500);
+    CHECK(has(status(f.game), "\"phase\":\"sync\""));
+    // A "move" now must not be recorded until the board is back in sync.
+    f.move("e4", "e3");
+    CHECK_STR(f.pgn(), "");
+    f.move("e3", "e2");
+    CHECK(has(status(f.game), "\"phase\":\"play\""));
+    f.move("e2", "e4");
+    CHECK_STR(f.pgn(), "1. e4");
+}
+
+TEST_CASE("edit mode: a new position loaded while editing is used afterwards") {
+    GameFixture f;
+    f.setUpInitialPosition();
+    f.game.setEditMode(true);
+    const char* error = nullptr;
+    REQUIRE(f.game.loadFEN("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", &error));
+    hw::setOccupancy((1ULL << sq("e8")) | (1ULL << sq("e2")) | (1ULL << sq("e1")));
+    f.run(300);
+    f.game.setEditMode(false);
+    f.run(500);
+    f.move("e2", "e4");
+    CHECK_STR(f.fen(), "4k3/8/8/8/4P3/8/8/4K3 b - - 0 1");
+}
+
+TEST_CASE("edit mode: cancels the bot and asks again afterwards") {
+    BotFixture f(PLAYER_HUMAN, PLAYER_BOT_EASY);
+    f.setUpInitialPosition();
+    f.move("e2", "e4");
+    REQUIRE(f.engine.requests.size() == 1u);
+    CHECK(f.engine.running);
+    f.game.setEditMode(true);
+    CHECK(!f.engine.running);
+    f.engine.answers.push_back("e7e5");
+    f.run(1000);
+    CHECK_EQ(f.engine.requests.size(), 1u);  // No requests while editing
+    f.game.setEditMode(false);
+    f.run(500);
+    CHECK_EQ(f.engine.requests.size(), 2u);
+    f.move("e7", "e5");
+    CHECK_STR(f.pgn(), "1. e4 e5");
+}
+
+TEST_CASE("loadFEN: rejects impossible positions with a reason") {
+    GameFixture f;
+    f.setUpInitialPosition();
+    const char* error = nullptr;
+    CHECK(!f.game.loadFEN("not a fen", &error));
+    CHECK_STR(error, "Invalid FEN");
+    CHECK(!f.game.loadFEN("4k3/8/8/8/8/8/8/8 w - - 0 1", &error));
+    CHECK_STR(error, "Each side needs exactly one king");
+    CHECK(!f.game.loadFEN("4k2P/8/8/8/8/8/8/4K3 w - - 0 1", &error));
+    CHECK_STR(error, "Pawns cannot stand on the first or last rank");
+    CHECK(!f.game.loadFEN("4k3/8/8/8/8/8/8/4K2r b - - 0 1", &error));  // White to have moved, still in check
+    CHECK_STR(error, "The side that just moved is in check");
+    CHECK_STR(f.fen(), "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+}
+
+TEST_CASE("status json: describes the game for the web page") {
+    BotFixture f(PLAYER_HUMAN, PLAYER_BOT_MEDIUM);
+    f.run(100);
+    std::string s = status(f.game);
+    CHECK(has(s, "\"phase\":\"setup\""));
+    CHECK(has(s, "\"white\":0,\"black\":2"));
+    // Setup hints: e1 missing ('m'), a1 is square 0.
+    size_t hints = s.find("\"hints\":\"");
+    REQUIRE(hints != std::string::npos);
+    CHECK_EQ(s[hints + 9 + sq("e1")], 'm');
+
+    f.setUpInitialPosition();
+    f.move("e2", "e4");
+    s = status(f.game);
+    CHECK(has(s, "\"phase\":\"bot-thinking\""));
+    CHECK(has(s, "\"lastMove\":\"e2e4\""));
+    CHECK(has(s, "\"turn\":\"b\""));
+
+    f.engine.answers.push_back("e7e5");
+    f.run(100);
+    s = status(f.game);
+    CHECK(has(s, "\"phase\":\"bot-move\""));
+    CHECK(has(s, "\"botMove\":\"e7e5\",\"botSan\":\"e5\""));
+    CHECK(has(s, "\"evaluation\":-30"));
+    CHECK(has(s, "\"pgn\":\"1. e4\""));
+}
+
+TEST_CASE("status json: game over") {
+    GameFixture f;
+    f.setUpInitialPosition();
+    f.move("f2", "f3");
+    f.move("e7", "e5");
+    f.move("g2", "g4");
+    f.move("d8", "h4");
+    std::string s = status(f.game);
+    CHECK(has(s, "\"phase\":\"game-over\""));
+    CHECK(has(s, "\"status\":\"checkmate\",\"result\":\"0-1\""));
+    CHECK(has(s, "\"check\":true"));
+}
+
+TEST_CASE("status json: includes the sensor occupancy") {
+    GameFixture f;
+    f.place("a1");
+    f.place("h8");
+    std::string s = status(f.game);
+    size_t at = s.find("\"occupancy\":\"");
+    REQUIRE(at != std::string::npos);
+    std::string occ = s.substr(at + 13, 64);
+    CHECK_EQ(occ[sq("a1")], '1');
+    CHECK_EQ(occ[sq("h8")], '1');
+    CHECK_EQ(occ[sq("e4")], '0');
+}
+
+TEST_CASE("leds: dark squares get more drive, blue the most") {
+    BoardDriver driver;
+    driver.begin();
+    driver.setSquareLED(0, 0, 0, 0, 255, 255);  // a1: dark
+    driver.setSquareLED(0, 1, 0, 0, 255, 255);  // b1: light
+    driver.showLEDs();
+    uint32_t dark = hw::ledAt(chess::parseSquare("a1"));
+    uint32_t light = hw::ledAt(chess::parseSquare("b1"));
+    CHECK_EQ(hw::white(light), LIGHT_SQUARE_GAIN);
+    CHECK_EQ(hw::blue(light), LIGHT_SQUARE_GAIN);
+    CHECK_EQ(hw::white(dark), DARK_SQUARE_GAIN);
+    CHECK_EQ(hw::blue(dark), DARK_SQUARE_BLUE_GAIN);
+    CHECK(hw::white(dark) > hw::white(light));
 }

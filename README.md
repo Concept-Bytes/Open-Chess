@@ -4,69 +4,33 @@ OpenChess is a complete Arduino-based smart chessboard system featuring modular 
 
 ##  Features
 
-###  Unified Game Mode
-- **Flexible Player Selection**: Choose Human or AI (Easy/Medium/Hard) for each side independently
-- **Physical Board Selection**: Select players by placing pieces on specific squares (a4-d4 for White, a5-d5 for Black)
-- **Web Interface**: Select players via web browser with visual interface
-- **PGN Tracking**: Full game history in Portable Game Notation format
-- **Undo Functionality**: Undo last move when in pause mode
-- **Non-blocking Operations**: Web UI remains responsive during bot thinking and move execution
-
-###  Game Modes
-- **Unified Chess Game**: Supports any combination (Human vs Human, Human vs AI, AI vs AI)
-- **Sensor Test**: Verify your board's sensor grid and LED mapping
-
-###  Hardware Integration  
-- **88 NeoPixel Matrix**: Full-color LED feedback and animations
-- **Hall Effect Sensors**: Detect magnetic chess pieces on every square
-- **74HC594 Shift Register**: Efficient sensor matrix scanning
-- **WiFi Connectivity**: Connect to Stockfish API for AI gameplay
-
-###  Visual Feedback
-- **Move Indicators**: Red selection, white valid moves
-- **Animations**: Fireworks, captures, promotions, confirmations
-- **Game Status**: Visual feedback for invalid moves and game states
-
-###  AI Integration
-- **Stockfish API**: Professional-strength chess engine
-- **Difficulty Levels**: Easy, Medium, Hard (configurable per side)
-- **Real-time Analysis**: FEN notation and move parsing
-- **Non-blocking Requests**: Web UI remains accessible during AI calculations
-- **WiFi Hotspot Support**: Connect to mobile hotspot for internet access
-
-###  Web Interface
-- **Game Selection**: Visual player selection for White and Black sides
-- **Board View**: Real-time board state with PGN display
-- **Board Edit**: Pause move detection and manually adjust board state
-- **Evaluation Display**: Stockfish position evaluation
-- **Undo Support**: Undo moves from web interface
+- **Any combination of players**: Human or Stockfish (Easy/Medium/Hard) for each side
+- **Full chess rules**: castling, en passant, promotion, check, checkmate, stalemate,
+  fifty-move rule, threefold repetition and insufficient material
+- **LED guidance**: legal moves when you lift a piece, the bot's move to carry out,
+  pieces that must be put back, check, and the result at the end of the game
+- **Web interface**: live board with evaluation and move list, new game, position
+  editor, undo, PGN export and WiFi settings; works without internet on the board's
+  own access point
+- **Robust move detection**: debounced sensors, captures in any order, and the board
+  always re-checks the physical position after edits, undo or pauses
+- **Host tests**: chess rules (perft), move detection and whole games on simulated hardware
 
 ##  Project Structure
 
-### Core Files
-- **OpenChess.ino**: Main program with game mode selection and coordination
-- **board_driver.h/.cpp**: Hardware abstraction for LEDs, sensors, and animations
-- **chess_engine.h/.cpp**: Chess rules, move validation, and game logic
-
-### Game Modes
-- **unified_chess_game.h/.cpp**: Unified chess game implementation supporting any combination of Human/Bot players
-- **chess_pgn.h/.cpp**: PGN tracking, move history, and undo functionality
-- **sensor_test.h/.cpp**: Hardware testing and calibration mode
-
-### Connectivity
-- **wifi_manager_esp32.h/.cpp**: WiFi connection and web interface (ESP32/ESP8266 boards)
-- **wifi_manager.h/.cpp**: WiFi connection and web interface (SAMD/IoT boards with WiFiNINA)
-- **wifi_manager_rp2040.h/.cpp**: Placeholder for RP2040 boards
-- **wifi_html_templates.h**: Web UI templates and HTML generation
-- **stockfish_settings.h**: AI difficulty configuration
-
-### Configuration
-- **arduino_secrets_template.h**: WiFi credentials template
-- **README.md**: This documentation
-
-### Legacy (Reference)
-- **Scripts/Chess.ino**: Original monolithic implementation
-- **Scripts/Sensor_Test.ino**: Original sensor test
+| File | Purpose |
+| --- | --- |
+| `OpenChess.ino` | Main loop: game selection, mode switching, web requests |
+| `board_driver.*` | LEDs, sensor matrix and animations |
+| `chess_position.*` | Board representation, legal moves, FEN |
+| `chess_game_record.*` | Move history, undo, game status, SAN/PGN |
+| `move_input.*` | Turns sensor readings into moves and LED hints |
+| `unified_chess_game.*` | One game: players, bot, LEDs, edit mode, status JSON |
+| `stockfish_api.*`, `stockfish_client.*` | Stockfish online API: request, parse, async client |
+| `wifi_manager_esp32.*` | Access point, WiFi connection, web server and JSON API |
+| `html_source/`, `js_source/` | Web interface sources (compiled into headers by `yarn build`) |
+| `sensor_test.*` | Sensor and LED test mode |
+| `test/` | Host tests (`make -C test`) |
 
 ##  Hardware Requirements
 
@@ -130,126 +94,114 @@ compiles the firmware for every pull request.
 
 ### 3. Game Selection
 
-#### Physical Board Selection
-1. Power on the board
-2. LEDs will light up showing selection options:
-   - **White side (rank 4, row 4)**: 
-     - **a4** (col 0): Human
-     - **b4** (col 1): Easy AI
-     - **c4** (col 2): Medium AI
-     - **d4** (col 3): Hard AI
-   - **Black side (rank 5, row 3)**:
-     - **a5** (col 0): Human
-     - **b5** (col 1): Easy AI
-     - **c5** (col 2): Medium AI
-     - **d5** (col 3): Hard AI
-   - **Sensor Test**: Place piece on **e4** (row 4, col 4)
-3. Place a piece on a selection square to choose that player type
-4. Select White player first, then Black player
-5. Game starts automatically when both players are selected
+#### On the board
+After power-on the board shows the player choices (files h to e):
 
-#### Web Interface Selection
-1. Connect to the board's WiFi access point (SSID: `OpenChessBoard`, Password: `chess123`)
-2. Open a web browser and navigate to the board's IP address
-3. Click "Game Selection Interface"
-4. Select White and Black players from the visual interface
-5. Click "Start Game"
+| Square | White player (rank 4) | Black player (rank 5) |
+| --- | --- | --- |
+| h | Human (white light) | Human |
+| g | Stockfish easy (green) | Stockfish easy |
+| f | Stockfish medium (yellow) | Stockfish medium |
+| e | Stockfish hard (orange) | Stockfish hard |
+
+Place a piece on one square in each rank; the game starts once both sides are chosen.
+A piece on **d5** (red) starts the sensor test instead.
+
+#### In the browser
+Connect to the board's own network **OpenChessBoard** (password `chess123`) and open
+<http://192.168.4.1>, or open the address the board prints on the serial monitor when it
+is on your WiFi. Choose **New game**, pick the players and press **Start game**.
 
 ##  How to Play
 
-### Starting a Game
-1. Select players using physical board or web interface
-2. Set up pieces in starting position (board will verify setup)
-3. Game starts automatically when setup is complete
+### Setting up
+The LEDs show where pieces belong: white light for white pieces, blue for black.
+Red means a piece is on a square that should be empty. The game starts when the board
+matches the position (a firework animation plays).
 
-### Playing the Game
-1. **Your Turn**: Pick up your piece (shows red + valid moves in white)
-2. **Valid Move**: Place on valid square (green confirmation flash)
-3. **Invalid Move**: Red blink indicates illegal move
-4. **Opponent's Turn**: Wait for opponent (human or AI) to move
+### Moving
+- Lift a piece: its square lights up and the legal destinations are shown, captures in red.
+- Put it down on a legal square to make the move. Putting it back where it came from
+  is not a move.
+- Captures: take the captured piece off and put yours in its place, in either order.
+- Castling: move the king two squares, then the rook.
+- En passant: the LEDs show which pawn to remove.
+- Promotion becomes a queen; swap the pawn for a queen.
+- If a piece is knocked over or moved by mistake, the LEDs blink where pieces must be
+  put back; nothing is recorded until the board matches again.
 
-### AI Opponent
-- **AI Thinking**: Corner LEDs pulse blue while AI calculates
-- **AI Move**: Source square blinks white, destination square solid white
-- **Follow Instructions**: Pick up piece from source, place on destination
-- **Move Complete**: Green flash confirms AI move is complete
+### Playing against Stockfish
+The bot needs the board to be on a WiFi network with internet (Settings page).
+While Stockfish thinks, the four corners pulse. Then the piece to move blinks and its
+destination lights up; carry out the move on the board. The web page shows the move
+(e.g. "Stockfish plays Nf6") with an arrow. Underpromotions are shown there too.
 
-### Pause Mode & Board Editing
-1. Access web interface and go to "Edit Chess Board"
-2. Click "Pause Move Detection" to pause physical board reactions
-3. Manually adjust pieces on the board
-4. LEDs show comparison:
-   - **White**: Piece matches internal state
-   - **Red**: Extra piece (physical but not in state)
-   - **Blue**: Missing piece (in state but not physical)
-5. Click "Save Board State" to update internal state
-6. Click "Undo Last Move" to revert the last move
-7. Click "Pause Move Detection" again to resume
+### Editing the position and undo
+- **Undo** (Play page) takes back the last move; against a bot it also takes back the
+  bot's reply. Put the pieces back as the LEDs show.
+- **Edit pieces** pauses move detection so you can rearrange pieces freely. The LEDs then
+  compare the board with the position: piece colour = correct, dim = missing, red = extra.
+  **Resume play** (on any page) turns detection back on; play continues once the board
+  matches the position again.
+- The **Edit** page sets up any position (pieces, side to move, castling, or a FEN).
+  The board then shows where the pieces must go.
 
-### Return to game selection
+### Ending a game
+Lift both kings off the board for a moment to return to the game selection, or start a
+new game from the web page. At the end of a game the kings light up: green for the
+winner, red for the loser, yellow for both in a draw.
 
-Remove the king of opponents player, then remove the players king and the game will end and return to game selection.
-
-### Sensor Test Mode
-1. Place piece on **e4** (row 4, col 4) during selection
-2. Place pieces on starting squares
-3. LEDs light up where pieces are detected
-4. Remove/add pieces to test sensor grid
-5. Perfect for calibration and troubleshooting
+### Sensor test
+Every square with a detected piece lights up, on the board and on the web page. Cover
+d4, e4, d5 and e5 for two seconds (or use the web page) to leave.
 
 ##  Configuration
 
-### WiFi Setup
-Edit **arduino_secrets.h**:
-\\\cpp
-#define SECRET_SSID \
-YourWiFiName\
-#define SECRET_PASS \YourPassword\
-\\\
+### WiFi
+Either enter your network on the web page (**Settings**; saved on the board), or put it
+in `arduino_secrets.h` (copy `arduino_secrets_template.h`). The board always keeps its
+own access point **OpenChessBoard** as well.
 
-### Player Selection
-Players are selected via physical board positions or web interface. No code changes needed!
+### Bot strength
 
-Player types available:
-- **PLAYER_HUMAN**: Human player
-- **PLAYER_BOT_EASY**: Easy AI (Depth 6, ~15s per move)
-- **PLAYER_BOT_MEDIUM**: Medium AI (Depth 6, ~25s per move)
-- **PLAYER_BOT_HARD**: Hard AI (Depth 14, ~45s per move)
+| Level | Search depth | Timeout |
+| --- | --- | --- |
+| Easy | 2 | 15 s |
+| Medium | 7 | 20 s |
+| Hard | 12 | 30 s |
+
+Depths are in `stockfish_settings.h` (the online API accepts at most 15).
 
 ### Hardware Pins
 Modify pin assignments in **board_driver.h** if needed.
 
+##  Web API
+
+All endpoints return JSON. POST bodies are JSON.
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /api/state` | Game state: `phase`, `fen`, `pgn`, `turn`, players, `status`, `result`, `evaluation` (centipawns), `mate`, `lastMove`, `botMove`, `hints` and `occupancy` (64 characters, a1..h8) |
+| `POST /api/game` | `{"white":0-3,"black":0-3}` new game, `{"mode":"sensor-test"}`, `{"mode":"menu"}` |
+| `POST /api/edit-mode` | `{"on":true}` pauses move detection, `{"on":false}` resumes |
+| `POST /api/position` | `{"fen":"..."}` sets a position |
+| `POST /api/undo` | Takes back the last move |
+| `GET/POST /api/wifi` | WiFi status; `{"ssid":"...","password":"..."}` connects and saves |
+
+Player types: 0 human, 1 easy, 2 medium, 3 hard.
+
 ##  Troubleshooting
 
-### Common Issues
-1. **NeoPixels not working**: Ensure you have NeoPixel library v1.14
-2. **WiFi not connecting**: Check credentials in arduino_secrets.h  
-3. **Sensors not responding**: Run Sensor Test mode first
-4. **Slow AI response**: Try Easy AI difficulty or check WiFi connection
-5. **Web UI not responding**: Bot operations are non-blocking, but very long API calls may delay responses
-6. **Board setup not verifying**: Ensure all pieces are in starting position - LEDs will show detected pieces
+1. **Board does not react to moves**: check the web page banner. The board waits until
+   the pieces match the position (blinking squares), or edit mode is on.
+2. **Bot does not move**: the board needs internet; see Settings. Failed requests are
+   retried every few seconds.
+3. **Sensors not responding**: run the sensor test.
+4. **Debug output**: Serial Monitor at 9600 baud.
 
-### Debug Output
-Enable Serial Monitor (9600 baud) for detailed diagnostic information.
-
-##  Advanced Features
-
-### PGN (Portable Game Notation)
-- Full game history tracking
-- Displayed in web interface board view
-- Standard chess notation format
-- Supports undo functionality
-
-### Web Interface
-- **Board View**: Real-time board state with evaluation and PGN
-- **Board Edit**: Pause mode for manual board adjustments
-- **Game Selection**: Visual player selection interface
-- **Configuration**: WiFi and game settings
-
-### Non-blocking Architecture
-- Web UI remains responsive during bot operations
-- State machine-based bot move handling
-- Continuous sensor monitoring without blocking
+### Web interface development
+Edit `html_source/spa.html`, `html_source/spa.css` and `js_source/spa.js`, then run
+`yarn build` to regenerate the headers that are compiled into the firmware.
 
 ##  Contributing
 
