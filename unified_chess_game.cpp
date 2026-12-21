@@ -2,17 +2,10 @@
 #include <Arduino.h>
 #include "arduino_secrets.h"
 
-// WiFi includes - conditional based on board type
 #if defined(ESP32) || defined(ESP8266)
   #include <WiFi.h>
-  #include <WiFiClientSecure.h>
-  typedef WiFiClientSecure StockfishClient;
-  #define HAS_STOCKFISH_CLIENT 1
 #elif defined(ARDUINO_SAMD_MKRWIFI1010) || defined(ARDUINO_SAMD_NANO_33_IOT) || defined(ARDUINO_NANO_RP2040_CONNECT)
   #include <WiFiNINA.h>
-  #include <WiFiSSLClient.h>
-  typedef WiFiSSLClient StockfishClient;
-  #define HAS_STOCKFISH_CLIENT 1
 #endif
 
 using chess::GameStatus;
@@ -74,19 +67,16 @@ UnifiedChessGame::UnifiedChessGame(BoardDriver* boardDriver) {
     status = GameStatus::Ongoing;
     cachedPgnPlies = -1;
     cachedPgnValid = false;
-    wifiConnected = false;
+    engine = &defaultEngine;
     currentEvaluation = 0.0;
     botState = BOT_IDLE;
     botRetryAt = 0;
-    pendingStockfishResponse = "";
-    pendingDifficulty = BOT_MEDIUM;
-    stockfishRequestStartTime = 0;
-    stockfishRequestInProgress = false;
-    stockfishClient = nullptr;
+    botRequestStartedAt = 0;
+    botRequestTimeoutMs = 0;
 }
 
 UnifiedChessGame::~UnifiedChessGame() {
-    stopStockfishClient();
+    cancelBotMove();
 }
 
 void UnifiedChessGame::begin(PlayerType white, PlayerType black) {
@@ -107,7 +97,7 @@ void UnifiedChessGame::begin(PlayerType white, PlayerType black) {
         Serial.println("Connecting to WiFi...");
         showConnectionStatus();
 
-        wifiConnected = connectToWiFi();
+        bool wifiConnected = connectToWiFi();
         Color flash = wifiConnected ? GREEN : RED;
         Serial.println(wifiConnected ? "WiFi connected! Bot mode ready."
                                      : "Failed to connect to WiFi. Bot mode unavailable.");
@@ -141,6 +131,7 @@ void UnifiedChessGame::reset() {
 }
 
 void UnifiedChessGame::afterPositionChange(bool requireSync) {
+    cancelBotMove();  // Any pending engine answer is for the old position
     input.begin(record.position(), requireSync);
     status = record.status();
     cachedPgnValid = false;
@@ -419,7 +410,7 @@ void UnifiedChessGame::renderHints() {
         int king = pos.kingSquare(pos.whiteToMove);
         if (blink) _boardDriver->setSquareLED(chess::rankOf(king), chess::fileOf(king), YELLOW.r, YELLOW.g, YELLOW.b, YELLOW.w);
     }
-    if (botState == BOT_THINKING || (isBotTurn() && !wifiConnected)) showBotThinking();
+    if (botState == BOT_THINKING || (isBotTurn() && botState == BOT_IDLE)) showBotThinking();
 }
 
 void UnifiedChessGame::renderGameOver() {
@@ -471,29 +462,15 @@ BotDifficulty UnifiedChessGame::currentBotDifficulty() const {
 }
 
 void UnifiedChessGame::cancelBotMove() {
-    stopStockfishClient();
-    stockfishRequestInProgress = false;
+    if (botState == BOT_THINKING) engine->cancel();
     botState = BOT_IDLE;
     botRetryAt = 0;
-}
-
-void UnifiedChessGame::stopStockfishClient() {
-#ifdef HAS_STOCKFISH_CLIENT
-    if (stockfishClient != nullptr) {
-        StockfishClient* client = (StockfishClient*)stockfishClient;
-        client->stop();
-        delete client;
-    }
-#endif
-    stockfishClient = nullptr;
 }
 
 void UnifiedChessGame::botRequestFailed(const char* reason) {
     Serial.print("Bot move failed: ");
     Serial.print(reason);
     Serial.println(" - retrying shortly");
-    stopStockfishClient();
-    stockfishRequestInProgress = false;
     botState = BOT_IDLE;
     botRetryAt = millis() + BOT_RETRY_DELAY_MS;
 }
@@ -501,97 +478,77 @@ void UnifiedChessGame::botRequestFailed(const char* reason) {
 void UnifiedChessGame::updateBotState() {
     switch (botState) {
         case BOT_IDLE:
-            if (!wifiConnected) return;
             // Only ask once the physical board matches the position.
             if (input.mode() != MoveInput::Mode::Play || !input.boardMatches()) return;
             if (botRetryAt != 0 && (long)(millis() - botRetryAt) < 0) return;
+            if (!engine->isOnline()) {
+                static unsigned long lastWarning = 0;
+                if (lastWarning == 0 || millis() - lastWarning > 30000) {
+                    Serial.println("Bot is waiting for WiFi (configure it in the web interface or arduino_secrets.h)");
+                    lastWarning = millis();
+                }
+                return;
+            }
             startBotMove();
-            break;
+            return;
         case BOT_THINKING:
-            break;
+            switch (engine->poll()) {
+                case StockfishClient::State::Running:
+                    // The client has its own timeout; this is a safety net.
+                    if (millis() - botRequestStartedAt > botRequestTimeoutMs + 10000) {
+                        engine->cancel();
+                        botRequestFailed("no answer");
+                    }
+                    return;
+                case StockfishClient::State::Done:
+                    handleBotResult(engine->result());
+                    return;
+                case StockfishClient::State::Failed:
+                    botRequestFailed(engine->error());
+                    return;
+                case StockfishClient::State::Idle:
+                    botRequestFailed("request lost");
+                    return;
+            }
+            return;
         case BOT_WAITING_FOR_PLAYER:
             return;  // MoveInput guides the player through the move
     }
-    if (botState != BOT_THINKING) return;
-
-#ifdef HAS_STOCKFISH_CLIENT
-    StockfishClient* client = (StockfishClient*)stockfishClient;
-    if (client == nullptr) return;
-    if (client->available()) {
-        String response = client->readString();
-        stopStockfishClient();
-        stockfishRequestInProgress = false;
-        handleBotResponse(response);
-    } else if (!client->connected()) {
-        botRequestFailed("connection closed without a response");
-    } else {
-        StockfishSettings settings;
-        switch (pendingDifficulty) {
-            case BOT_EASY: settings = StockfishSettings::easy(); break;
-            case BOT_MEDIUM: settings = StockfishSettings::medium(); break;
-            case BOT_HARD: settings = StockfishSettings::hard(); break;
-            case BOT_EXPERT: settings = StockfishSettings::expert(); break;
-        }
-        if (millis() - stockfishRequestStartTime > (unsigned long)settings.timeoutMs) botRequestFailed("timeout");
-    }
-#endif
 }
 
 void UnifiedChessGame::startBotMove() {
-    String fen = getFEN();
-    Serial.print("Asking Stockfish for ");
-    Serial.print(record.position().whiteToMove ? "white" : "black");
-    Serial.print(": ");
-    Serial.println(fen);
-
-    pendingDifficulty = currentBotDifficulty();
-    pendingStockfishResponse = "";
-    stockfishRequestStartTime = millis();
+    char fen[100];
+    record.position().toFEN(fen, sizeof(fen));
 
     StockfishSettings settings;
-    switch (pendingDifficulty) {
+    switch (currentBotDifficulty()) {
         case BOT_EASY: settings = StockfishSettings::easy(); break;
         case BOT_MEDIUM: settings = StockfishSettings::medium(); break;
         case BOT_HARD: settings = StockfishSettings::hard(); break;
         case BOT_EXPERT: settings = StockfishSettings::expert(); break;
     }
-    String url = String(STOCKFISH_API_PATH) + "?fen=" + urlEncode(fen) + "&depth=" + String(settings.depth);
+    if (!engine->start(fen, settings.depth, settings.timeoutMs)) return;  // Busy, try next loop
 
-#ifdef HAS_STOCKFISH_CLIENT
-    StockfishClient* client = new StockfishClient();
-    client->setInsecure();
-    stockfishClient = (void*)client;
-    if (!client->connect(STOCKFISH_API_URL, STOCKFISH_API_PORT)) {
-        botRequestFailed("could not connect to the Stockfish API");
-        return;
-    }
-    client->println("GET " + url + " HTTP/1.1");
-    client->println("Host: " + String(STOCKFISH_API_URL));
-    client->println("Connection: close");
-    client->println();
-    stockfishRequestInProgress = true;
+    Serial.print("Asking Stockfish (depth ");
+    Serial.print(settings.depth);
+    Serial.print(") for ");
+    Serial.print(record.position().whiteToMove ? "white: " : "black: ");
+    Serial.println(fen);
     botState = BOT_THINKING;
+    botRequestStartedAt = millis();
+    botRequestTimeoutMs = settings.timeoutMs;
     ledsNeedRedraw = true;
-#else
-    botRequestFailed("no WiFi support on this board");
-#endif
 }
 
-void UnifiedChessGame::handleBotResponse(const String& response) {
-    String bestMove;
-    float evaluation = 0.0;
-    if (response.length() == 0 || !parseStockfishResponse(response, bestMove, evaluation)) {
-        botRequestFailed("could not parse the response");
-        return;
-    }
+void UnifiedChessGame::handleBotResult(const stockfish::Result& result) {
     Move move;
-    if (!record.position().parseUciMove(bestMove.c_str(), move)) {
+    if (!record.position().parseUciMove(result.bestMove, move)) {
         Serial.print("Engine suggested an illegal move: ");
-        Serial.println(bestMove);
+        Serial.println(result.bestMove);
         botRequestFailed("illegal move");
         return;
     }
-    currentEvaluation = evaluation;
+    currentEvaluation = result.centipawns();
     botMove = move;
     botState = BOT_WAITING_FOR_PLAYER;
     input.setRequiredMove(move);
@@ -607,6 +564,11 @@ void UnifiedChessGame::handleBotResponse(const String& response) {
     Serial.print(from);
     Serial.print(" to ");
     Serial.println(to);
+    if (move.isPromotion()) {
+        const char* names[] = {"queen", "rook", "bishop", "knight"};
+        Serial.print("Then replace the pawn with a ");
+        Serial.println(names[strchr("QRBN", move.promotion) - "QRBN"]);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -615,7 +577,11 @@ void UnifiedChessGame::handleBotResponse(const String& response) {
 
 bool UnifiedChessGame::connectToWiFi() {
 #if defined(ESP32) || defined(ESP8266)
-    WiFi.mode(WIFI_STA);
+    // The WiFi manager may already be connected (credentials from the web
+    // interface or arduino_secrets.h).
+    if (WiFi.status() == WL_CONNECTED) return true;
+    // Keep the access point (web interface) running while connecting.
+    WiFi.mode((WiFi.getMode() & WIFI_AP) ? WIFI_AP_STA : WIFI_STA);
     WiFi.begin(SECRET_SSID, SECRET_PASS);
 
     int attempts = 0;
@@ -629,6 +595,7 @@ bool UnifiedChessGame::connectToWiFi() {
     if (WiFi.status() == WL_NO_MODULE) {
         return false;
     }
+    if (WiFi.status() == WL_CONNECTED) return true;
 
     int attempts = 0;
     while (WiFi.status() != WL_CONNECTED && attempts < 10) {
@@ -641,174 +608,4 @@ bool UnifiedChessGame::connectToWiFi() {
 #else
     return false;
 #endif
-}
-
-bool UnifiedChessGame::parseStockfishResponse(String response, String &bestMove, float &evaluation) {
-    // Initialize evaluation to 0 (neutral)
-    evaluation = 0.0;
-
-    // Find JSON content
-    int jsonStart = response.indexOf("{");
-    if (jsonStart == -1) {
-        Serial.println("No JSON found in response");
-        Serial.print("Response was: ");
-        if (response.length() < 500) {
-            Serial.println(response);
-        } else {
-            Serial.println(response.substring(0, 500) + "... (truncated)");
-        }
-        return false;
-    }
-
-    String json = response.substring(jsonStart);
-    Serial.print("Extracted JSON: ");
-    Serial.println(json);
-
-    // Check if request was successful (some APIs use "success":true, others just return the move)
-    bool hasSuccess = json.indexOf("\"success\"") >= 0;
-    if (hasSuccess && json.indexOf("\"success\":true") == -1) {
-        Serial.println("API request was not successful");
-        return false;
-    }
-
-    // Parse evaluation - try different possible field names
-    // Format 1: "evaluation": 0.5 (in pawns)
-    // Format 2: "evaluation": 50 (in centipawns)
-    // Format 3: "score": 0.5
-    // Format 4: "cp": 50 (centipawns)
-    int evalStart = json.indexOf("\"evaluation\":");
-    if (evalStart == -1) {
-        evalStart = json.indexOf("\"score\":");
-        if (evalStart == -1) {
-            evalStart = json.indexOf("\"cp\":");
-            if (evalStart >= 0) {
-                evalStart += 5; // Skip "cp":
-            }
-        } else {
-            evalStart += 8; // Skip "score":
-        }
-    } else {
-        evalStart += 14; // Skip "evaluation":
-    }
-
-    if (evalStart >= 0) {
-        // Find the number value
-        String evalStr = json.substring(evalStart);
-        evalStr.trim();
-        // Remove any leading whitespace or quotes
-        while (evalStr.length() > 0 && (evalStr[0] == ' ' || evalStr[0] == '"' || evalStr[0] == '\'')) {
-            evalStr = evalStr.substring(1);
-        }
-        // Find the end of the number (comma, }, or whitespace)
-        int evalEnd = evalStr.length();
-        for (int i = 0; i < evalStr.length(); i++) {
-            char c = evalStr[i];
-            if (c == ',' || c == '}' || c == ' ' || c == '\n' || c == '\r') {
-                evalEnd = i;
-                break;
-            }
-        }
-        evalStr = evalStr.substring(0, evalEnd);
-        evalStr.trim();
-
-        if (evalStr.length() > 0) {
-            evaluation = evalStr.toFloat();
-            // If evaluation is small (< 10), assume it's in pawns, convert to centipawns
-            // If evaluation is large (> 10), assume it's already in centipawns
-            if (evaluation > -10 && evaluation < 10) {
-                evaluation = evaluation * 100.0; // Convert pawns to centipawns
-            }
-            Serial.print("Parsed evaluation: ");
-            Serial.print(evaluation);
-            Serial.println(" centipawns");
-        }
-    } else {
-        Serial.println("No evaluation field found in response");
-    }
-
-    // Parse bestmove field - try different possible formats
-    // Format 1: "bestmove":"e2e4"
-    // Format 2: "bestmove":"bestmove e2e4 ponder e7e5"
-    // Format 3: {"move":"e2e4"}
-
-    int bestmoveStart = json.indexOf("\"bestmove\":\"");
-    if (bestmoveStart == -1) {
-        // Try alternative format with just "move"
-        bestmoveStart = json.indexOf("\"move\":\"");
-        if (bestmoveStart == -1) {
-            Serial.println("No bestmove or move field found in response");
-            return false;
-        }
-        bestmoveStart += 8; // Skip "move":"
-    } else {
-        bestmoveStart += 12; // Skip "bestmove":"
-    }
-
-    int bestmoveEnd = json.indexOf("\"", bestmoveStart);
-    if (bestmoveEnd == -1) {
-        Serial.println("Invalid bestmove format - no closing quote");
-        return false;
-    }
-
-    String fullMove = json.substring(bestmoveStart, bestmoveEnd);
-    Serial.print("Full move string: ");
-    Serial.println(fullMove);
-
-    // Check if the move string contains "bestmove " prefix (some APIs include it)
-    int moveStart = fullMove.indexOf("bestmove ");
-    if (moveStart >= 0) {
-        moveStart += 9; // Skip "bestmove "
-        int moveEnd = fullMove.indexOf(" ", moveStart);
-        if (moveEnd == -1) {
-            // No ponder part, take rest of string
-            bestMove = fullMove.substring(moveStart);
-        } else {
-            bestMove = fullMove.substring(moveStart, moveEnd);
-        }
-    } else {
-        // Move is directly in the field value
-        bestMove = fullMove;
-    }
-
-    // Clean up the move - remove any whitespace
-    bestMove.trim();
-
-    Serial.print("Parsed move: ");
-    Serial.println(bestMove);
-
-    // Validate move format (should be 4-5 characters like "e2e4" or "e7e8q")
-    if (bestMove.length() < 4 || bestMove.length() > 5) {
-        Serial.print("Invalid move length: ");
-        Serial.println(bestMove.length());
-        return false;
-    }
-
-    return true;
-}
-
-String UnifiedChessGame::urlEncode(String str) {
-    String encoded = "";
-    for (int i = 0; i < str.length(); i++) {
-        char c = str.charAt(i);
-        if (c == ' ') {
-            encoded += "%20";
-        } else if (c == '/') {
-            encoded += "%2F";
-        } else if (isalnum(c)) {
-            encoded += c;
-        } else {
-            char code1 = (c & 0xf) + '0';
-            if ((c & 0xf) > 9) {
-                code1 = (c & 0xf) - 10 + 'A';
-            }
-            char code0 = ((c >> 4) & 0xf) + '0';
-            if (((c >> 4) & 0xf) > 9) {
-                code0 = ((c >> 4) & 0xf) - 10 + 'A';
-            }
-            encoded += '%';
-            encoded += code0;
-            encoded += code1;
-        }
-    }
-    return encoded;
 }

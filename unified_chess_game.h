@@ -4,6 +4,7 @@
 #include "board_driver.h"
 #include "chess_game_record.h"
 #include "move_input.h"
+#include "stockfish_client.h"
 #include "stockfish_settings.h"
 
 // Player type for each side
@@ -42,7 +43,8 @@ private:
     bool cachedPgnValid;
 
     // Bot-related
-    bool wifiConnected;
+    StockfishClient defaultEngine;
+    StockfishClient* engine;
     float currentEvaluation;
 
     enum BotState {
@@ -53,23 +55,17 @@ private:
     BotState botState;
     chess::Move botMove;          // Move the player is carrying out for the bot
     unsigned long botRetryAt;     // Don't start a new request before this time
-    String pendingStockfishResponse;
-    BotDifficulty pendingDifficulty;
-    unsigned long stockfishRequestStartTime;
-    void* stockfishClient;  // WiFiClientSecure* or WiFiSSLClient* depending on platform
-    bool stockfishRequestInProgress;
+    unsigned long botRequestStartedAt;
+    unsigned long botRequestTimeoutMs;
 
     bool connectToWiFi();
-    bool parseStockfishResponse(String response, String &bestMove, float &evaluation);
-    String urlEncode(String str);
-    void stopStockfishClient();
     void cancelBotMove();
 
     bool isBotTurn() const;
     BotDifficulty currentBotDifficulty() const;
     void startBotMove();
     void updateBotState();
-    void handleBotResponse(const String& response);
+    void handleBotResult(const stockfish::Result& result);
     void botRequestFailed(const char* reason);
 
     void afterPositionChange(bool requireSync);
@@ -118,6 +114,9 @@ public:
     PlayerType getBlackPlayer() { return blackPlayer; }
 
     bool isGameOver() const { return record.isOver(); }
+
+    // Replaces the Stockfish client (tests use a fake engine).
+    void useEngine(StockfishClient* replacement) { engine = replacement; }
 
     // Check if should return to game selection
     bool shouldReturnToGameSelection() { return shouldReturnToSelection; }

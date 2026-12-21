@@ -9,6 +9,7 @@
 #include "unified_chess_game.h"
 
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -266,4 +267,165 @@ TEST_CASE("game: no moves are accepted after a draw") {
     CHECK(f.pgn().find("1/2-1/2") != std::string::npos);
     f.move("e2", "e4");
     CHECK(f.pgn().find("e4") == std::string::npos);
+}
+
+// ---------------------------------------------------------------------------
+// Bot games with a fake engine
+// ---------------------------------------------------------------------------
+
+namespace {
+
+struct FakeEngine : StockfishClient {
+    std::vector<std::string> answers;  // UCI moves, or "!error" for a failure
+    std::vector<std::string> requests;  // FENs asked for
+    bool running = false;
+    bool online = true;
+
+    bool isOnline() override { return online; }
+    bool start(const char* fen, int, unsigned long) override {
+        requests.push_back(fen);
+        running = true;
+        return true;
+    }
+    State poll() override {
+        if (!running) return State::Idle;
+        if (answers.empty()) return State::Running;
+        running = false;
+        std::string answer = answers.front();
+        answers.erase(answers.begin());
+        if (answer[0] == '!') {
+            snprintf(lastError, sizeof(lastError), "%s", answer.c_str() + 1);
+            return State::Failed;
+        }
+        std::string body = "{\"success\":true,\"evaluation\":-0.3,\"mate\":null,\"bestmove\":\"bestmove " + answer + "\"}";
+        stockfish::parseResponse(body.c_str(), lastResult);
+        return State::Done;
+    }
+    void cancel() override { running = false; }
+};
+
+struct BotFixture : GameFixture {
+    FakeEngine engine;
+    BotFixture(PlayerType white, PlayerType black) : GameFixture(white, black) { game.useEngine(&engine); }
+};
+
+}  // namespace
+
+TEST_CASE("bot: guides the player through the engine's reply") {
+    BotFixture f(PLAYER_HUMAN, PLAYER_BOT_MEDIUM);
+    f.setUpInitialPosition();
+    f.move("e2", "e4");
+    REQUIRE(f.engine.requests.size() == 1u);
+    CHECK_STR(f.engine.requests[0], AFTER_E4);
+    f.engine.answers.push_back("e7e5");
+    f.run(100);
+    CHECK_EQ(hw::white(f.led("e5")), 255);  // Destination lit
+    CHECK(f.logged("Bot plays e5"));
+    CHECK(f.game.getEvaluation() < 0);
+    f.move("e7", "e5");
+    CHECK_STR(f.pgn(), "1. e4 e5");
+    // Human's turn again: moves are accepted.
+    f.move("g1", "f3");
+    CHECK_STR(f.pgn(), "1. e4 e5 2. Nf3");
+    CHECK_EQ(f.engine.requests.size(), 2u);
+}
+
+TEST_CASE("bot: a different move than the engine's is not accepted") {
+    BotFixture f(PLAYER_HUMAN, PLAYER_BOT_EASY);
+    f.setUpInitialPosition();
+    f.move("e2", "e4");
+    f.engine.answers.push_back("e7e5");
+    f.run(100);
+    f.move("d7", "d5");
+    CHECK_STR(f.pgn(), "1. e4");
+    f.move("d5", "d7");
+    f.move("e7", "e5");
+    CHECK_STR(f.pgn(), "1. e4 e5");
+}
+
+TEST_CASE("bot: castling needs both king and rook moved") {
+    BotFixture f(PLAYER_BOT_HARD, PLAYER_HUMAN);
+    f.setUpInitialPosition();
+    char edit[8][8];
+    for (auto& row : edit)
+        for (char& c : row) c = ' ';
+    edit[0][4] = 'k';
+    edit[7][4] = 'K';
+    edit[7][7] = 'R';
+    f.game.setBoardFromEditor(edit);
+    hw::setOccupancy((1ULL << sq("e8")) | (1ULL << sq("e1")) | (1ULL << sq("h1")));
+    f.engine.answers.push_back("e1g1");
+    f.run(300);
+    // The first request (initial position) was cancelled by the edit.
+    REQUIRE(f.engine.requests.size() == 2u);
+    CHECK_STR(f.engine.requests[1], "4k3/8/8/8/8/8/8/4K2R w K - 0 1");
+    f.move("e1", "g1");
+    CHECK_STR(f.pgn(), "");
+    f.move("h1", "f1");
+    CHECK_STR(f.pgn(), "1. O-O");
+}
+
+TEST_CASE("bot: a capture completes only when the captured piece is off") {
+    BotFixture f(PLAYER_HUMAN, PLAYER_BOT_HARD);
+    f.setUpInitialPosition();
+    f.move("e2", "e4");
+    f.engine.answers.push_back("d7d5");
+    f.run(100);
+    f.move("d7", "d5");
+    f.move("g1", "f3");
+    f.engine.answers.push_back("d5e4");
+    f.run(100);
+    f.lift("d5");
+    f.run(2000);  // Holding the black pawn: not done yet
+    CHECK_STR(f.pgn(), "1. e4 d5 2. Nf3");
+    f.lift("e4");
+    f.place("e4");
+    f.run(400);
+    CHECK_STR(f.pgn(), "1. e4 d5 2. Nf3 dxe4");
+}
+
+TEST_CASE("bot: illegal engine moves and network errors are retried") {
+    BotFixture f(PLAYER_HUMAN, PLAYER_BOT_EASY);
+    f.setUpInitialPosition();
+    f.move("e2", "e4");
+    f.engine.answers.push_back("e7e4");  // Illegal
+    f.run(200);
+    CHECK(f.logged("illegal move"));
+    CHECK_EQ(f.engine.requests.size(), 1u);
+    f.engine.answers.push_back("!timeout");
+    f.run(6000);
+    CHECK_EQ(f.engine.requests.size(), 2u);
+    CHECK(f.logged("timeout"));
+    f.engine.answers.push_back("c7c5");
+    f.run(6000);
+    CHECK_EQ(f.engine.requests.size(), 3u);
+    f.move("c7", "c5");
+    CHECK_STR(f.pgn(), "1. e4 c5");
+}
+
+TEST_CASE("bot: waits for WiFi instead of failing") {
+    BotFixture f(PLAYER_BOT_EASY, PLAYER_HUMAN);
+    f.engine.online = false;
+    f.setUpInitialPosition();
+    f.run(1000);
+    CHECK(f.engine.requests.empty());
+    CHECK(f.logged("waiting for WiFi"));
+    f.engine.online = true;
+    f.engine.answers.push_back("d2d4");
+    f.run(100);
+    REQUIRE(f.engine.requests.size() == 1u);
+    f.move("d2", "d4");
+    CHECK_STR(f.pgn(), "1. d4");
+}
+
+TEST_CASE("bot: bot against bot plays both sides") {
+    BotFixture f(PLAYER_BOT_EASY, PLAYER_BOT_HARD);
+    f.setUpInitialPosition();
+    f.engine.answers = {"e2e4", "e7e5"};
+    f.run(100);
+    f.move("e2", "e4");
+    f.run(100);
+    f.move("e7", "e5");
+    CHECK_STR(f.pgn(), "1. e4 e5");
+    CHECK_EQ(f.engine.requests.size(), 3u);
 }

@@ -9,31 +9,32 @@ struct StockfishSettings {
     int maxRetries = 3;                // Max API call retries on failure
     
     // Difficulty presets
+    // Note: the stockfish.online API only accepts depth 1..15.
     static StockfishSettings easy() {
         StockfishSettings s;
-        s.depth = 6;
+        s.depth = 2;
         s.timeoutMs = 15000;
         return s;
     }
     
     static StockfishSettings medium() {
         StockfishSettings s;
-        s.depth = 6;
-        s.timeoutMs = 25000;
+        s.depth = 7;
+        s.timeoutMs = 20000;
         return s;
     }
     
     static StockfishSettings hard() {
         StockfishSettings s;
-        s.depth = 14;
-        s.timeoutMs = 45000;
+        s.depth = 12;
+        s.timeoutMs = 30000;
         return s;
     }
     
     static StockfishSettings expert() {
         StockfishSettings s;
-        s.depth = 16;
-        s.timeoutMs = 60000;
+        s.depth = 15;
+        s.timeoutMs = 45000;
         return s;
     }
 };
